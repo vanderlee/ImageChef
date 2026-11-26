@@ -6,12 +6,12 @@ AI may not use this file.
 
 - Add a "contains" option to the preview
 - Add an option to automatically download any uploaded image after processing (default to enabled)
-- Rename "Operations" to "Steps"
 - Organize the steps into useful menu's
-- Suggest more steps that we could add. Look at Affinity and Photoshop effects and effect layers
-- Add a color option to the contour
 - Compile it into a single file.
 - Move all storage to browser based, preferably a format that survives browser refreshes and different devices.
+- Switch dark/light theme.
+- Quick keyboard-only text-select recipe browser.
+- Recipe from sub-subdomain.
 
 ## Layer effects
 

@@ -170,7 +170,7 @@ function extract(image, shape) {
   return result;
 }
 
-function contour(image, thickness) {
+function contour(image, { thickness, color = '#000000' }) {
   const radius = Math.round(Math.min(image.width, image.height) * thickness / 100);
   const result = canvas(image.width + 2 * radius, image.height + 2 * radius);
   const { width, height } = result;
@@ -204,8 +204,17 @@ function contour(image, thickness) {
 
   const drawing = context(result);
   const outline = drawing.createImageData(width, height);
+  const rgb = Number.parseInt(color.slice(1), 16);
+  const red = rgb >> 16;
+  const green = (rgb >> 8) & 255;
+  const blue = rgb & 255;
   for (let index = 0; index < distance.length; index++) {
-    if (distance[index] <= radius * 3) outline.data[index * 4 + 3] = 255;
+    if (distance[index] > radius * 3) continue;
+    const offset = index * 4;
+    outline.data[offset] = red;
+    outline.data[offset + 1] = green;
+    outline.data[offset + 2] = blue;
+    outline.data[offset + 3] = 255;
   }
   drawing.putImageData(outline, 0, 0);
   drawing.drawImage(image, radius, radius);
@@ -257,9 +266,7 @@ const transforms = {
     return result;
   },
   trim,
-  contour(image, { thickness }) {
-    return contour(image, thickness);
-  },
+  contour,
   rotate(image, { rotation }) {
     const degrees = Number(rotation);
     if (degrees === 0) return image;
@@ -301,9 +308,11 @@ export function extractionKey(steps, extractionId) {
   const framing = new Set(['resize', 'trim', 'contour', 'rotate', 'flip', 'pad']);
   // Pixel-only edits matter when an ensuing trim can respond to their pixels.
   const lastTrim = upstream.findLastIndex(step => step.enabled && step.type === 'trim');
-  return JSON.stringify(upstream
-    .filter((step, index) => step.enabled && (framing.has(step.type) || index < lastTrim))
-    .map(({ type, settings }) => [type, settings]));
+  return JSON.stringify(upstream.flatMap(({ type, enabled, settings }, index) => {
+    if (!enabled || (!framing.has(type) && index >= lastTrim)) return [];
+    if (type === 'contour' && index > lastTrim) return [[type, { thickness: settings.thickness }]];
+    return [[type, settings]];
+  }));
 }
 
 export function selectionStatus(selection, steps, extractionId) {

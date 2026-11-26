@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { runRecipe } from '../images.js';
+import { extractionKey, runRecipe } from '../images.js';
 import { makeRecipe, makeStep, parseRecipe, presets, serializeRecipe } from '../recipes.js';
 
 const white = [255, 255, 255, 255];
@@ -86,4 +86,32 @@ test('Trim settings and extraction preset cutoffs survive recipe import', () => 
   assert.equal(parseRecipe(JSON.stringify(legacy)).steps[1].settings.threshold, 5);
   legacy.steps[1].settings = {};
   assert.equal(parseRecipe(JSON.stringify(legacy)).steps[1].settings.mode, 'transparency');
+});
+
+test('Contour color survives recipe import and older recipes default to black', () => {
+  const recipe = makeRecipe();
+  recipe.steps.push(makeStep('contour', { thickness: 15, color: '#123456' }));
+  const saved = JSON.parse(serializeRecipe(recipe));
+  assert.equal(parseRecipe(JSON.stringify(saved)).steps[0].settings.color, '#123456');
+  saved.steps[0].settings.color = 'red';
+  assert.throws(() => parseRecipe(JSON.stringify(saved)), /invalid setting: Color/);
+
+  delete saved.steps[0].settings.color;
+  for (const version of [1, 2]) {
+    saved.version = version;
+    assert.deepEqual(parseRecipe(JSON.stringify(saved)).steps[0].settings,
+      { thickness: 15, color: '#000000' });
+  }
+});
+
+test('Contour color only invalidates selections when a later trim can affect framing', () => {
+  const contour = makeStep('contour');
+  const trimStep = makeStep('trim', { mode: 'auto' });
+  const extract = makeStep('extract');
+  const key = extractionKey([contour, extract], extract.id);
+  const trimmedKey = extractionKey([contour, trimStep, extract], extract.id);
+
+  contour.settings.color = '#123456';
+  assert.equal(extractionKey([contour, extract], extract.id), key);
+  assert.notEqual(extractionKey([contour, trimStep, extract], extract.id), trimmedKey);
 });

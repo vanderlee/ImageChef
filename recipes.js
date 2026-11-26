@@ -29,7 +29,10 @@ export const operations = {
   },
   contour: {
     name: 'Add Contour', icon: '◎', description: 'Outline visible pixels',
-    fields: { thickness: number('Thickness (%)', 10, 0, 30) },
+    fields: {
+      thickness: number('Thickness (%)', 10, 0, 30),
+      color: { ...color('Color', '#000000'), optional: true },
+    },
   },
   extract: {
     name: 'Extract Parts', icon: '⌑', description: 'Keep each drawn region at its bounds',
@@ -128,7 +131,7 @@ function validateFields(values, fields, label) {
     if (!Object.hasOwn(fields, name)) throw new Error(label + ' has an unsupported setting: ' + name);
   }
   return Object.fromEntries(Object.entries(fields).map(([name, field]) => {
-    const value = values[name];
+    const value = field.optional && !Object.hasOwn(values, name) ? field.value : values[name];
     const valid = field.options ? field.options.includes(value)
       : typeof field.value === 'number' ? Number.isInteger(value) && value >= field.min && value <= field.max
       : typeof field.value === 'boolean' ? typeof value === 'boolean'
