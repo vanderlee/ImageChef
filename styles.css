@@ -85,6 +85,7 @@
   .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 13px; overflow: hidden; }
   .panel-heading { min-height: 54px; padding: 9px 14px; display: flex; align-items: center; justify-content: space-between; gap: 8px; border-bottom: 1px solid var(--border); }
   .operations { display: grid; padding: 8px; gap: 4px; }
+  .operation-group { grid-column: 1 / -1; margin: 10px 7px 2px; color: var(--muted); font-size: .85rem; }
   .operation { text-align: left; display: grid; grid-template-columns: 25px 1fr; align-items: center; gap: 8px; padding: 9px 7px; background: none; border-color: transparent; }
   .operation small { display: block; margin-top: 3px; }
   .operation-icon { display: grid; place-items: center; height: 26px; border-radius: 6px; background: #2d2540; }

@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { blurPixels } from '../blur.js';
 import { extractionKey, runRecipe } from '../images.js';
 import { makeRecipe, makeStep, parseRecipe, presets, serializeRecipe } from '../recipes.js';
 
@@ -21,6 +22,9 @@ globalThis.document = {
     canvas.getContext = () => ({
       drawImage(source, left, top, width, height) {
         canvas.crop = { source, left, top, width, height };
+      },
+      putImageData(pixels) {
+        canvas.pixels = pixels.data;
       },
     });
     return canvas;
@@ -100,7 +104,7 @@ test('Contour color survives recipe import and older recipes default to black', 
   for (const version of [1, 2]) {
     saved.version = version;
     assert.deepEqual(parseRecipe(JSON.stringify(saved)).steps[0].settings,
-      { thickness: 15, color: '#000000' });
+      { thickness: 15, color: '#000000', placement: 'outside' });
   }
 });
 
@@ -114,4 +118,86 @@ test('Contour color only invalidates selections when a later trim can affect fra
   contour.settings.color = '#123456';
   assert.equal(extractionKey([contour, extract], extract.id), key);
   assert.notEqual(extractionKey([contour, trimStep, extract], extract.id), trimmedKey);
+});
+
+test('Effect settings survive a version 2 recipe round trip', () => {
+  const recipe = makeRecipe();
+  const types = ['dropShadow', 'colorOverlay', 'outerGlow', 'innerShadow', 'innerGlow',
+    'gradientOverlay', 'bevelEmboss', 'hueSaturation', 'levels', 'gradientMap', 'threshold',
+    'posterize', 'gaussianBlur', 'featherAlpha', 'unsharpMask', 'pixelize'];
+  recipe.steps = types.map(type => makeStep(type));
+  recipe.steps[0].settings.expand = true;
+  const posterize = recipe.steps.find(step => step.type === 'posterize');
+  posterize.settings.palette = 'VGA';
+  posterize.settings.dithering = 'ordered';
+
+  assert.deepEqual(parseRecipe(serializeRecipe(recipe)).steps.map(({ type, settings }) => ({ type, settings })),
+    recipe.steps.map(({ type, settings }) => ({ type, settings })));
+});
+
+test('Selection framing follows contour placement and expanding shadows', () => {
+  const extract = makeStep('extract');
+  const contour = makeStep('contour', { placement: 'inside' });
+  const shadow = makeStep('dropShadow');
+  const key = () => extractionKey([contour, shadow, extract], extract.id);
+
+  const originalKey = key();
+  contour.settings.color = '#123456';
+  contour.settings.thickness = 20;
+  shadow.settings.offsetX = -12;
+  assert.equal(key(), originalKey);
+  shadow.settings.expand = true;
+  assert.notEqual(key(), originalKey);
+  const expandedKey = key();
+  contour.settings.placement = 'centered';
+  assert.notEqual(key(), expandedKey);
+});
+
+test('Software blur includes off-canvas source pixels and keeps hue at transparent edges', () => {
+  const source = { width: 1, height: 1, data: new Uint8ClampedArray([255, 0, 0, 255]) };
+  const target = { width: 3, height: 1, data: new Uint8ClampedArray(12) };
+
+  blurPixels(source, target, 1, -1, 0);
+
+  assert.equal(target.data[0], 255);
+  assert.deepEqual(Array.from(target.data.slice(1, 3)), [0, 0]);
+  assert.ok(target.data[3] > target.data[7]);
+  assert.equal(target.data[11], 0);
+});
+
+test('Posterize migrates both legacy step formats and keeps enabled state', () => {
+  const saved = JSON.parse(serializeRecipe(makeRecipe()));
+  saved.steps = [
+    { type: 'posterize', settings: { levels: 7 }, enabled: true },
+    { type: 'palettize', settings: { palette: 'NES' }, enabled: false },
+  ];
+
+  for (const version of [1, 2]) {
+    const { steps } = parseRecipe(JSON.stringify({ ...saved, version }));
+    assert.deepEqual(steps.map(({ type, settings, enabled }) => ({ type, settings, enabled })), [
+      { type: 'posterize', settings: { palette: 'levels', levels: 7, dithering: 'none' }, enabled: true },
+      { type: 'posterize', settings: { palette: 'NES', levels: 4, dithering: 'none' }, enabled: false },
+    ]);
+  }
+});
+
+test('Black & White uses brightness and dithers midtones while preserving alpha', async () => {
+  async function posterize(rows, dithering) {
+    const source = image(rows);
+    const pixels = new Uint8ClampedArray(rows.flat(2));
+    source.getContext = () => ({ getImageData: () => ({ data: pixels }) });
+    const step = makeStep('posterize', { palette: 'Black & White', dithering });
+    const { outputs, issues } = await runRecipe(source, [step], new Map());
+    assert.deepEqual(issues, []);
+    return Array.from(outputs[0].image.pixels);
+  }
+
+  assert.deepEqual(await posterize([[[0, 255, 0, 127], [255, 0, 0, 255], transparent]], 'none'),
+    [255, 255, 255, 127, 0, 0, 0, 255, ...transparent]);
+  const midtone = [100, 100, 100, 255];
+  const row = [[midtone, midtone, midtone, midtone]];
+  for (const [dithering, expected] of [['ordered', [255, 0, 255, 0]], ['floydSteinberg', [0, 255, 0, 0]]]) {
+    const pixels = await posterize(row, dithering);
+    assert.deepEqual(pixels.filter((_, index) => index % 4 === 0), expected);
+  }
 });

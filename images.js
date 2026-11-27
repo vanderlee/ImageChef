@@ -1,17 +1,8 @@
-export function canvas(width, height) {
-  // A predictable working limit keeps failed files from exhausting the tab.
-  if (width < 1 || height < 1 || width > 16384 || height > 16384 || width * height > 16777216) {
-    throw new Error('Image dimensions exceed the working canvas limit.');
-  }
-  const surface = document.createElement('canvas');
-  surface.width = width;
-  surface.height = height;
-  return surface;
-}
+import { canvas, context, readPixels, rgb } from './canvas.js';
+import { layerEffects, effectFraming } from './layer-effects.js';
+import { adjustments } from './adjustments.js';
 
-function context(image) {
-  return image.getContext('2d', { willReadFrequently: true });
-}
+export { canvas };
 
 export async function decode(file) {
   const bitmap = typeof createImageBitmap === 'function' ? await createImageBitmap(file).catch(() => null) : null;
@@ -170,21 +161,74 @@ function extract(image, shape) {
   return result;
 }
 
-function contour(image, { thickness, color = '#000000' }) {
+function contour(image, { thickness, color = '#000000', placement = 'outside' }) {
   const radius = Math.round(Math.min(image.width, image.height) * thickness / 100);
-  const result = canvas(image.width + 2 * radius, image.height + 2 * radius);
+  if (!radius) return image;
+
+  const inside = placement === 'inside' ? radius : placement === 'centered' ? Math.floor(radius / 2) : 0;
+  const outside = placement === 'outside' ? radius : placement === 'centered' ? Math.ceil(radius / 2) : 0;
+  const result = canvas(image.width + 2 * outside, image.height + 2 * outside);
   const { width, height } = result;
-  const pixels = context(image).getImageData(0, 0, image.width, image.height).data;
-  const distance = new Uint16Array(width * height).fill(65535);
+  const pixels = readPixels(image);
+  const drawing = context(result);
+  const [red, green, blue] = rgb(color);
+  if (outside) {
+    const distance = new Uint16Array(width * height).fill(65535);
+    for (let row = 0; row < image.height; row++) {
+      for (let column = 0; column < image.width; column++) {
+        if (pixels.data[(row * image.width + column) * 4 + 3] > 2) {
+          distance[(row + outside) * width + column + outside] = 0;
+        }
+      }
+    }
+    propagateDistance(distance, width, height);
+    const outline = drawing.createImageData(width, height);
+    for (let index = 0; index < distance.length; index++) {
+      if (distance[index] > outside * 3) continue;
+      const offset = index * 4;
+      outline.data[offset] = red;
+      outline.data[offset + 1] = green;
+      outline.data[offset + 2] = blue;
+      outline.data[offset + 3] = 255;
+    }
+    drawing.putImageData(outline, 0, 0);
+  }
+
+  if (!inside) {
+    drawing.drawImage(image, outside, outside);
+    return result;
+  }
+
+  const insideDistance = new Uint16Array(image.width * image.height).fill(65535);
   for (let row = 0; row < image.height; row++) {
     for (let column = 0; column < image.width; column++) {
-      if (pixels[(row * image.width + column) * 4 + 3] > 2) {
-        distance[(row + radius) * width + column + radius] = 0;
+      const index = row * image.width + column;
+      if (pixels.data[index * 4 + 3] <= 2) insideDistance[index] = 0;
+      else if (row === 0 || column === 0 || row === image.height - 1 || column === image.width - 1) {
+        insideDistance[index] = 3;
       }
     }
   }
+  propagateDistance(insideDistance, image.width, image.height);
+  for (let index = 0; index < insideDistance.length; index++) {
+    if (!insideDistance[index] || insideDistance[index] > inside * 3) continue;
+    const offset = index * 4;
+    pixels.data[offset] = red;
+    pixels.data[offset + 1] = green;
+    pixels.data[offset + 2] = blue;
+  }
+  if (!outside) {
+    drawing.putImageData(pixels, 0, 0);
+  } else {
+    const foreground = canvas(image.width, image.height);
+    context(foreground).putImageData(pixels, 0, 0);
+    drawing.drawImage(foreground, outside, outside);
+  }
+  return result;
+}
 
-  // The example uses a two-pass chamfer distance with axial cost 3 and diagonal cost 4.
+function propagateDistance(distance, width, height) {
+  // Two-pass chamfer distance with axial cost 3 and diagonal cost 4.
   for (const direction of [1, -1]) {
     for (let row = direction === 1 ? 0 : height - 1; row >= 0 && row < height; row += direction) {
       for (let column = direction === 1 ? 0 : width - 1; column >= 0 && column < width; column += direction) {
@@ -201,24 +245,6 @@ function contour(image, { thickness, color = '#000000' }) {
       }
     }
   }
-
-  const drawing = context(result);
-  const outline = drawing.createImageData(width, height);
-  const rgb = Number.parseInt(color.slice(1), 16);
-  const red = rgb >> 16;
-  const green = (rgb >> 8) & 255;
-  const blue = rgb & 255;
-  for (let index = 0; index < distance.length; index++) {
-    if (distance[index] > radius * 3) continue;
-    const offset = index * 4;
-    outline.data[offset] = red;
-    outline.data[offset + 1] = green;
-    outline.data[offset + 2] = blue;
-    outline.data[offset + 3] = 255;
-  }
-  drawing.putImageData(outline, 0, 0);
-  drawing.drawImage(image, radius, radius);
-  return result;
 }
 
 export function background(image, color) {
@@ -231,6 +257,8 @@ export function background(image, color) {
 }
 
 const transforms = {
+  ...layerEffects,
+  ...adjustments,
   resize(image, settings) {
     const ratio = Math.min(settings.width / image.width, settings.height / image.height, settings.upscale ? Infinity : 1);
     const result = canvas(Math.max(1, Math.round(image.width * ratio)), Math.max(1, Math.round(image.height * ratio)));
@@ -309,9 +337,16 @@ export function extractionKey(steps, extractionId) {
   // Pixel-only edits matter when an ensuing trim can respond to their pixels.
   const lastTrim = upstream.findLastIndex(step => step.enabled && step.type === 'trim');
   return JSON.stringify(upstream.flatMap(({ type, enabled, settings }, index) => {
-    if (!enabled || (!framing.has(type) && index >= lastTrim)) return [];
-    if (type === 'contour' && index > lastTrim) return [[type, { thickness: settings.thickness }]];
-    return [[type, settings]];
+    if (!enabled) return [];
+    if (index < lastTrim) return [[type, settings]];
+    if (type === 'contour') {
+      const placement = settings.placement ?? 'outside';
+      if (placement === 'inside' || !settings.thickness) return [];
+      return [[type, { thickness: settings.thickness, placement }]];
+    }
+    if (framing.has(type)) return [[type, settings]];
+    const effectBounds = effectFraming(type, settings);
+    return effectBounds ? [[type, effectBounds]] : [];
   }));
 }
 

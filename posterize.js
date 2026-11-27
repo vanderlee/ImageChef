@@ -1,0 +1,80 @@
+import { brightness, editPixels } from './canvas.js';
+import { blackAndWhite, nearestPaletteColor } from './palettes.js';
+
+const bayer = [
+  [0, 8, 2, 10],
+  [12, 4, 14, 6],
+  [3, 11, 1, 9],
+  [15, 7, 13, 5],
+];
+const clampChannel = value => Math.min(255, Math.max(0, value));
+
+export function posterize(image, { palette, levels, dithering }) {
+  if (palette === 'levels' && levels === 256) return image;
+
+  const grayscale = palette === blackAndWhite;
+  const intervals = palette === 'levels' ? levels - 1 : 0;
+  const nearest = grayscale || intervals ? null : nearestPaletteColor(palette);
+  const cache = nearest && dithering === 'none' ? new Map() : null;
+  // Ordered dithering shifts values by up to half a quantization interval.
+  // Named color palettes use a fixed interval because their spacing varies.
+  const interval = grayscale ? 255 : intervals ? 255 / intervals : 64;
+  const diffusion = dithering === 'floydSteinberg';
+  const { width, height } = image;
+  let errors = diffusion ? new Float32Array((width + 2) * 3) : null;
+  let nextErrors = diffusion ? new Float32Array(errors.length) : null;
+  const input = [0, 0, 0];
+  const quantized = [0, 0, 0];
+
+  return editPixels(image, pixels => {
+    for (let row = 0; row < height; row++) {
+      for (let column = 0; column < width; column++) {
+        const offset = (row * width + column) * 4;
+        if (!pixels[offset + 3]) continue;
+
+        const tone = grayscale ? brightness(pixels[offset], pixels[offset + 1], pixels[offset + 2]) : 0;
+        const bias = dithering === 'ordered' ? (0.5 - (bayer[row % 4][column % 4] + 0.5) / 16) * interval : 0;
+        const errorOffset = (column + 1) * 3;
+        for (let channel = 0; channel < 3; channel++) {
+          const value = grayscale ? tone : pixels[offset + channel];
+          input[channel] = clampChannel(value + bias + (diffusion ? errors[errorOffset + channel] : 0));
+        }
+
+        let match = quantized;
+        if (grayscale) {
+          quantized.fill(input[0] >= 127.5 ? 255 : 0);
+        } else if (intervals) {
+          for (let channel = 0; channel < 3; channel++) {
+            quantized[channel] = Math.round(input[channel] * intervals / 255) * 255 / intervals;
+          }
+        } else if (cache) {
+          const key = (input[0] << 16) | (input[1] << 8) | input[2];
+          match = cache.get(key);
+          if (!match) {
+            match = nearest(...input);
+            if (cache.size < 65536) cache.set(key, match);
+          }
+        } else {
+          match = nearest(...input);
+        }
+
+        for (let channel = 0; channel < 3; channel++) {
+          pixels[offset + channel] = match[channel];
+          if (diffusion) {
+            // Use the stored 8-bit color when propagating quantization error.
+            const error = (input[channel] - pixels[offset + channel]) / 16;
+            const position = errorOffset + channel;
+            errors[position + 3] += error * 7;
+            nextErrors[position - 3] += error * 3;
+            nextErrors[position] += error * 5;
+            nextErrors[position + 3] += error;
+          }
+        }
+      }
+      if (diffusion) {
+        [errors, nextErrors] = [nextErrors, errors];
+        nextErrors.fill(0);
+      }
+    }
+  });
+}

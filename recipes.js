@@ -1,8 +1,20 @@
+import { blackAndWhite, paletteNames } from './palettes.js';
+
 const number = (label, value, min, max) => ({ label, value, min, max });
 const flag = (label) => ({ label, value: false });
 const color = (label, value) => ({ label, value });
 const trimThreshold = (value) => number('Crop alpha cutoff (%)', value, 0, 100);
 const choice = (label, value, options) => ({ label, value, options });
+const opacity = (value) => number('Opacity (%)', value, 0, 100);
+const radius = (value) => number('Radius (px)', value, 0, 100);
+const angle = (value) => number('Angle (°)', value, 0, 360);
+const shadowFields = {
+  color: color('Color', '#000000'),
+  opacity: opacity(65),
+  offsetX: number('X offset (px)', 5, -1024, 1024),
+  offsetY: number('Y offset (px)', 5, -1024, 1024),
+  blur: number('Blur (px)', 4, 0, 100),
+};
 
 export const operations = {
   resize: {
@@ -32,6 +44,7 @@ export const operations = {
     fields: {
       thickness: number('Thickness (%)', 10, 0, 30),
       color: { ...color('Color', '#000000'), optional: true },
+      placement: { ...choice('Placement', 'outside', ['inside', 'centered', 'outside']), optional: true },
     },
   },
   extract: {
@@ -66,6 +79,79 @@ export const operations = {
   background: {
     name: 'Add Background', icon: '▨', description: 'Fill behind the image',
     fields: { color: color('Background', '#ffffff') },
+  },
+  dropShadow: {
+    name: 'Drop Shadow', icon: '◩', description: 'Cast a shadow behind the silhouette', group: 'Layer effects',
+    fields: { ...shadowFields, expand: flag('Expand canvas') },
+  },
+  colorOverlay: {
+    name: 'Color Overlay', icon: '◉', description: 'Recolor the silhouette', group: 'Layer effects',
+    fields: { color: color('Color', '#ff4080'), opacity: opacity(100) },
+  },
+  outerGlow: {
+    name: 'Outer Glow', icon: '✧', description: 'Add a halo around visible pixels', group: 'Layer effects',
+    fields: { color: color('Color', '#44ccff'), opacity: opacity(80), radius: radius(6) },
+  },
+  innerShadow: {
+    name: 'Inner Shadow', icon: '◪', description: 'Shade the inside edge', group: 'Layer effects',
+    fields: shadowFields,
+  },
+  innerGlow: {
+    name: 'Inner Glow', icon: '✦', description: 'Light the inside edge', group: 'Layer effects',
+    fields: { color: color('Color', '#ffffff'), opacity: opacity(80), radius: radius(5) },
+  },
+  gradientOverlay: {
+    name: 'Gradient Overlay', icon: '◒', description: 'Color by position within the image', group: 'Layer effects',
+    fields: { startColor: color('Start color', '#ff4080'), endColor: color('End color', '#4444ff'),
+      angle: angle(0), opacity: opacity(100) },
+  },
+  bevelEmboss: {
+    name: 'Bevel & Emboss', icon: '◇', description: 'Light and shade edges for depth', group: 'Layer effects',
+    fields: { style: choice('Style', 'Raised', ['Raised', 'Recessed']), size: number('Edge size (px)', 4, 1, 100),
+      angle: angle(225), opacity: opacity(80), highlight: color('Highlight', '#ffffff'),
+      shadow: color('Shadow', '#000000') },
+  },
+  hueSaturation: {
+    name: 'Hue / Saturation', icon: '◕', description: 'Shift hues and adjust color intensity', group: 'Adjustments and filters',
+    fields: { hue: number('Hue shift (°)', 0, -180, 180), saturation: number('Saturation change (%)', 0, -100, 100) },
+  },
+  levels: {
+    name: 'Levels', icon: '▥', description: 'Adjust shadows, highlights, and midtones', group: 'Adjustments and filters',
+    fields: { black: number('Black point', 0, 0, 254), white: number('White point', 255, 1, 255),
+      gamma: number('Gamma (%)', 100, 10, 500) },
+  },
+  gradientMap: {
+    name: 'Gradient Map', icon: '◓', description: 'Color by pixel brightness', group: 'Adjustments and filters',
+    fields: { dark: color('Shadow color', '#181040'), light: color('Highlight color', '#ffcc88') },
+  },
+  threshold: {
+    name: 'Threshold', icon: '◐', description: 'Convert to high-contrast black and white', group: 'Adjustments and filters',
+    fields: { cutoff: number('Brightness cutoff', 128, 0, 255) },
+  },
+  posterize: {
+    name: 'Posterize', icon: '▤', description: 'Reduce colors by channel or palette', group: 'Adjustments and filters',
+    fields: {
+      palette: choice('Palette', 'levels', ['levels', blackAndWhite, ...paletteNames]),
+      levels: number('Levels per channel', 4, 2, 256),
+      dithering: choice('Dithering', 'none', ['none', 'ordered', 'floydSteinberg']),
+    },
+  },
+  gaussianBlur: {
+    name: 'Gaussian Blur', icon: '◌', description: 'Soften color and transparency', group: 'Adjustments and filters',
+    fields: { radius: radius(3) },
+  },
+  featherAlpha: {
+    name: 'Feather Alpha', icon: '◔', description: 'Soften transparency edges', group: 'Adjustments and filters',
+    fields: { radius: radius(3) },
+  },
+  unsharpMask: {
+    name: 'Unsharp Mask', icon: '✧', description: 'Sharpen local details', group: 'Adjustments and filters',
+    fields: { radius: radius(2), amount: number('Amount (%)', 100, 0, 300),
+      threshold: number('Detail threshold', 0, 0, 255) },
+  },
+  pixelize: {
+    name: 'Pixelize', icon: '▦', description: 'Turn the image into blocks', group: 'Adjustments and filters',
+    fields: { scale: number('Block height (px)', 8, 1, 256), ratio: number('Block width / height (%)', 100, 10, 400) },
   },
 };
 
@@ -155,9 +241,16 @@ export function parseRecipe(source) {
     if (!fields) throw new Error(label + ' is an unsupported operation.');
     if (typeof step.enabled !== 'boolean') throw new Error(label + ' needs an enabled setting.');
     if (step.type === 'extract' && ++extractionCount > 1) throw new Error('Only one Extract Parts step is allowed.');
-    const settings = step.type === 'trim'
-      ? validateTrimSettings(step.settings, fields, label)
-      : validateFields(step.settings, fields, label);
+    let settings;
+    if (step.type === 'trim') {
+      settings = validateTrimSettings(step.settings, fields, label);
+    } else if (step.type === 'posterize' && step.settings && !Object.hasOwn(step.settings, 'palette')
+      && !Object.hasOwn(step.settings, 'dithering')) {
+      settings = validateFields(step.settings, { levels: fields.levels }, label);
+    } else {
+      settings = validateFields(step.settings, fields, label);
+    }
+    if (step.type === 'palettize') return [makeStep('posterize', settings, step.enabled)];
     return data.version === 1
       ? migrateStep(step.type, settings, step.enabled)
       : [makeStep(step.type, settings, step.enabled)];
@@ -179,6 +272,7 @@ function validateTrimSettings(settings, fields, label) {
 
 function stepFields(type, version) {
   if (typeof type !== 'string') return undefined;
+  if (type === 'palettize') return { palette: choice('Palette', 'C64', paletteNames) };
   if (version === 1) {
     if (type === 'cleanup') return operations.clearAlpha.fields;
     if (type === 'extract') return { threshold: trimThreshold(5) };

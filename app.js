@@ -108,7 +108,12 @@ function renderPresets() {
 function renderLibrary() {
   const library = byId('operations');
   library.replaceChildren();
+  let group;
   for (const [type, operation] of Object.entries(operations)) {
+    if (operation.group !== group) {
+      group = operation.group;
+      library.append(element('h3', 'operation-group', group));
+    }
     const blocked = type === 'extract' && recipe.steps.some(step => step.type === 'extract');
     const control = button('', () => {
       const step = makeStep(type);
@@ -136,8 +141,10 @@ function renderFields(definitions, values, onChange, visible = () => true) {
     if (field.options) {
       for (const option of field.options) {
         const names = { png: 'PNG', webp: 'WebP', jpeg: 'JPEG', margins: 'Add margins', fixed: 'Fit to canvas',
-          transparency: 'Transparency', color: 'Specific color', auto: 'Auto-detect' };
-        const display = names[option] ?? option + '°';
+          transparency: 'Transparency', color: 'Specific color', auto: 'Auto-detect',
+          levels: 'Per-channel levels', ordered: 'Ordered (Bayer 4×4)', floydSteinberg: 'Floyd–Steinberg' };
+        const display = names[option] ?? (key === 'rotation' ? option + '°'
+          : option.charAt(0).toUpperCase() + option.slice(1));
         control.add(new Option(display, option));
       }
     } else if (typeof field.value === 'number') {
@@ -254,13 +261,14 @@ function renderRecipe() {
       const drawSettings = () => {
         settings.replaceChildren(renderFields(operation.fields, step.settings, (key) => {
           if (step.type === 'trim') delete step.settings.threshold;
-          if (key === 'mode') {
+          if (key === 'mode' || (step.type === 'posterize' && key === 'palette')) {
             drawSettings();
             settings.querySelector('select').focus();
           }
           recipeChanged();
         }, (key) => {
           if (step.type === 'trim') return key === 'mode' || step.settings.mode === 'color';
+          if (step.type === 'posterize') return key !== 'levels' || step.settings.palette === 'levels';
           if (step.type !== 'pad' || key === 'mode') return true;
           return (key === 'width' || key === 'height') === (step.settings.mode === 'fixed');
         }));
