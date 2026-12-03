@@ -1,10 +1,11 @@
-import { shapePath } from './images.js';
+import { shapePath } from '../images/images.js';
 
 const byId = (id) => document.getElementById(id);
 const dialog = byId('extract-dialog');
 const surface = byId('extract-canvas');
 const viewport = byId('extract-viewport');
 const zoom = byId('extract-zoom');
+const zoomValue = byId('extract-zoom-value');
 const drawing = surface.getContext('2d');
 let session;
 
@@ -26,6 +27,7 @@ function fit() {
   const scale = Math.min(viewport.clientWidth / surface.width, viewport.clientHeight / surface.height, 1);
   session.fitScale = scale;
   zoom.value = 100;
+  zoomValue.value = zoom.value;
   resizeView();
   viewport.scrollTo(0, 0);
 }
@@ -175,8 +177,13 @@ byId('tools').addEventListener('click', (event) => {
 });
 byId('fit-extract').onclick = fit;
 zoom.oninput = () => {
+  zoomValue.value = zoom.value;
   resizeView();
   drawShapes();
+};
+zoomValue.onchange = () => {
+  if (Number.isFinite(zoomValue.valueAsNumber)) zoom.value = zoomValue.value;
+  zoom.oninput();
 };
 byId('undo-shape').onclick = () => {
   if (session.draft?.tool === 'polygon' && session.draft.points.length > 1) session.draft.points.pop();

@@ -86,6 +86,18 @@ function pixelize(image, { scale, ratio }) {
 
 export const adjustments = {
   hueSaturation,
+  contrast(image, { brightness, amount }) {
+    if (!brightness && !amount) return image;
+
+    const midpoint = 128;
+    const factor = 1 + amount / 100;
+    const brightnessTarget = brightness > 0 ? 255 : 0;
+    const brightnessWeight = Math.abs(brightness) / 100;
+    return mapChannels(image, value => {
+      const contrasted = clamp(midpoint + (value - midpoint) * factor, 0, 255);
+      return contrasted + (brightnessTarget - contrasted) * brightnessWeight;
+    });
+  },
   levels(image, { black, white, gamma }) {
     if (white <= black) throw new Error('White point must be higher than black point.');
     if (black === 0 && white === 255 && gamma === 100) return image;

@@ -31,6 +31,13 @@ const vgaRamps = [
 const palettes = {
   C64: hexColors('000000 ffffff 68372b 70a4b2 6f3d86 588d43 352879 b8c76f 6f4f25 433900 9a6759 444444 6c6c6c 9ad284 6c5eb5 959595'),
   CGA: cga,
+  // The 320×200 RGBI palettes use black as the default background color.
+  'CGA 0 (Low)': [cga[0], cga[2], cga[4], cga[6]],
+  'CGA 0 (High)': [cga[0], cga[10], cga[12], cga[14]],
+  'CGA 1 (Low)': [cga[0], cga[3], cga[5], cga[7]],
+  'CGA 1 (High)': [cga[0], cga[11], cga[13], cga[15]],
+  'CGA Mode 5 (Low)': [cga[0], cga[3], cga[4], cga[7]],
+  'CGA Mode 5 (High)': [cga[0], cga[11], cga[12], cga[15]],
   EGA: rgbCube([0, 85, 170, 255]),
   VGA: [...cga, ...[
     ...vgaGray.map(level => [level, level, level]), ...vgaRamps.flatMap(vgaHueRing),
@@ -48,10 +55,34 @@ const palettes = {
 export const blackAndWhite = 'Black & White';
 export const paletteNames = Object.keys(palettes);
 
+function linearizeChannel(value) {
+  const normalized = value / 255;
+  return normalized <= 0.04045 ? normalized / 12.92 : ((normalized + 0.055) / 1.055) ** 2.4;
+}
+
+const linearChannels = Array.from({ length: 256 }, (_, value) => linearizeChannel(value));
+
+// https://bottosson.github.io/posts/oklab/#converting-from-linear-srgb-to-oklab
+function toOklab(red, green, blue) {
+  const linearRed = linearChannels[red] ?? linearizeChannel(red);
+  const linearGreen = linearChannels[green] ?? linearizeChannel(green);
+  const linearBlue = linearChannels[blue] ?? linearizeChannel(blue);
+
+  const long = Math.cbrt(0.4122214708 * linearRed + 0.5363325363 * linearGreen + 0.0514459929 * linearBlue);
+  const medium = Math.cbrt(0.2119034982 * linearRed + 0.6806995451 * linearGreen + 0.1073969566 * linearBlue);
+  const short = Math.cbrt(0.0883024619 * linearRed + 0.2817188376 * linearGreen + 0.6299787005 * linearBlue);
+
+  return [
+    0.2104542553 * long + 0.7936177850 * medium - 0.0040720468 * short,
+    1.9779984951 * long - 2.4285922050 * medium + 0.4505937099 * short,
+    0.0259040371 * long + 0.7827717662 * medium - 0.8086757660 * short,
+  ];
+}
+
 function colorTree(colors, axis = 0) {
   if (!colors.length) return null;
 
-  colors.sort((first, second) => first[axis] - second[axis]);
+  colors.sort((first, second) => first.lab[axis] - second.lab[axis]);
   const middle = Math.floor(colors.length / 2);
   const nextAxis = (axis + 1) % 3;
   return {
@@ -62,10 +93,10 @@ function colorTree(colors, axis = 0) {
   };
 }
 
-// Split the RGB search by channel so large palettes can skip distant colors.
+// Search in Oklab and return the original sRGB palette entry.
 export function nearestPaletteColor(name) {
-  const tree = colorTree([...palettes[name]]);
-  const target = [0, 0, 0];
+  const tree = colorTree(palettes[name].map(rgb => ({ rgb, lab: toOklab(...rgb) })));
+  let target;
   let bestColor;
   let bestDistance;
 
@@ -73,21 +104,20 @@ export function nearestPaletteColor(name) {
     if (!node) return;
 
     const { color, axis, lower, higher } = node;
-    const distance = (color[0] - target[0]) ** 2 + (color[1] - target[1]) ** 2 + (color[2] - target[2]) ** 2;
+    const { rgb, lab } = color;
+    const distance = (lab[0] - target[0]) ** 2 + (lab[1] - target[1]) ** 2 + (lab[2] - target[2]) ** 2;
     if (distance < bestDistance) {
       bestDistance = distance;
-      bestColor = color;
+      bestColor = rgb;
     }
 
-    const delta = target[axis] - color[axis];
+    const delta = target[axis] - lab[axis];
     search(delta < 0 ? lower : higher);
     if (delta * delta < bestDistance) search(delta < 0 ? higher : lower);
   }
 
   return (red, green, blue) => {
-    target[0] = red;
-    target[1] = green;
-    target[2] = blue;
+    target = toOklab(red, green, blue);
     bestDistance = Infinity;
     search(tree);
     return bestColor;

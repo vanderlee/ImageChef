@@ -1,10 +1,14 @@
 import { blurPixels } from './blur.js';
 
-export function canvas(width, height) {
+export function validateCanvasSize(width, height) {
   // A predictable working limit keeps failed files from exhausting the tab.
   if (width < 1 || height < 1 || width > 16384 || height > 16384 || width * height > 16777216) {
     throw new Error('Image dimensions exceed the working canvas limit.');
   }
+}
+
+export function canvas(width, height) {
+  validateCanvasSize(width, height);
   const surface = document.createElement('canvas');
   surface.width = width;
   surface.height = height;

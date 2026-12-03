@@ -1,6 +1,8 @@
 import { canvas, context, readPixels, rgb } from './canvas.js';
 import { layerEffects, effectFraming } from './layer-effects.js';
 import { adjustments } from './adjustments.js';
+import { paperToTransparency } from './paper.js';
+import { morphAlpha } from './alpha-mask.js';
 
 export { canvas };
 
@@ -259,12 +261,28 @@ export function background(image, color) {
 const transforms = {
   ...layerEffects,
   ...adjustments,
+  paperToTransparency,
+  morphAlpha,
   resize(image, settings) {
-    const ratio = Math.min(settings.width / image.width, settings.height / image.height, settings.upscale ? Infinity : 1);
-    const result = canvas(Math.max(1, Math.round(image.width * ratio)), Math.max(1, Math.round(image.height * ratio)));
+    const usesPercentage = settings.units === 'percentage';
+    const widthScale = usesPercentage ? settings.percentage / 100 : settings.width / image.width;
+    const heightScale = usesPercentage ? settings.heightPercentage / 100 : settings.height / image.height;
+    const targetWidth = usesPercentage ? Math.max(1, Math.round(image.width * widthScale)) : settings.width;
+    const targetHeight = usesPercentage ? Math.max(1, Math.round(image.height * heightScale)) : settings.height;
+    const capsFit = usesPercentage && settings.mode === 'fit' && settings.limitOutputSize;
+    const scale = capsFit
+      ? Math.min(widthScale, heightScale, settings.width / image.width, settings.height / image.height)
+      : Math.min(widthScale, heightScale);
+    const stretch = settings.mode === 'stretch';
+    const width = stretch ? targetWidth : Math.min(targetWidth, Math.max(1, Math.round(image.width * scale)));
+    const height = stretch ? targetHeight : Math.min(targetHeight, Math.max(1, Math.round(image.height * scale)));
+    const contain = settings.mode === 'contain';
+    const result = canvas(contain ? targetWidth : width, contain ? targetHeight : height);
     const drawing = context(result);
+    drawing.imageSmoothingEnabled = !settings.pixelArt;
     drawing.imageSmoothingQuality = 'high';
-    drawing.drawImage(image, 0, 0, result.width, result.height);
+    drawing.drawImage(image, Math.floor((result.width - width) / 2), Math.floor((result.height - height) / 2),
+      width, height);
     return result;
   },
   intensity(image) {
@@ -331,14 +349,49 @@ const transforms = {
   },
 };
 
+function applyWatermark(image, { settings, watermark }) {
+  if (!watermark) throw new Error('Choose a watermark image in the Watermark step.');
+  const overlay = watermark.image;
+  const scale = Math.min(image.width / overlay.width, image.height / overlay.height) * settings.size / 100;
+  const width = Math.max(1, Math.round(overlay.width * scale));
+  const height = Math.max(1, Math.round(overlay.height * scale));
+  const spaceX = image.width - width;
+  const spaceY = image.height - height;
+  const left = settings.position.endsWith('left') ? 0
+    : settings.position.endsWith('right') ? spaceX : Math.round(spaceX / 2);
+  const top = settings.position.startsWith('top') ? 0
+    : settings.position.startsWith('bottom') ? spaceY : Math.round(spaceY / 2);
+
+  const result = canvas(image.width, image.height);
+  const drawing = context(result);
+  drawing.drawImage(image, 0, 0);
+  drawing.globalAlpha = settings.opacity / 100;
+  drawing.drawImage(overlay, left, top, width, height);
+  return result;
+}
+
 export function extractionKey(steps, extractionId) {
   const upstream = steps.slice(0, steps.findIndex(step => step.id === extractionId));
-  const framing = new Set(['resize', 'trim', 'contour', 'rotate', 'flip', 'pad']);
+  const framing = new Set(['trim', 'contour', 'rotate', 'flip', 'pad']);
   // Pixel-only edits matter when an ensuing trim can respond to their pixels.
   const lastTrim = upstream.findLastIndex(step => step.enabled && step.type === 'trim');
-  return JSON.stringify(upstream.flatMap(({ type, enabled, settings }, index) => {
+  return JSON.stringify(upstream.flatMap(({ type, enabled, settings, watermark }, index) => {
     if (!enabled) return [];
-    if (index < lastTrim) return [[type, settings]];
+    if (type === 'resize') {
+      const { mode, units, limitOutputSize, percentage, heightPercentage, width, height, pixelArt } = settings;
+      const sizing = { mode, units };
+      if (units === 'percentage') Object.assign(sizing, { percentage, heightPercentage });
+      if (units === 'pixels' || (mode === 'fit' && limitOutputSize)) Object.assign(sizing, { width, height });
+      return [[type, index < lastTrim ? { ...sizing, pixelArt } : sizing]];
+    }
+    if (index < lastTrim) {
+      if (type === 'watermark') return [[type, settings, watermark?.revision]];
+      if (type === 'dropShadow' && !settings.spread) {
+        const { spread, ...legacySettings } = settings;
+        return [[type, legacySettings]];
+      }
+      return [[type, settings]];
+    }
     if (type === 'contour') {
       const placement = settings.placement ?? 'outside';
       if (placement === 'inside' || !settings.thickness) return [];
@@ -391,7 +444,9 @@ export async function runRecipe(image, steps, selections, { stopAt, signal } = {
       for (const item of outputs) {
         await yieldToBrowser();
         signal?.throwIfAborted();
-        transform(item, reportIssue => transforms[step.type](item.image, step.settings, reportIssue));
+        transform(item, reportIssue => step.type === 'watermark'
+          ? applyWatermark(item.image, step)
+          : transforms[step.type](item.image, step.settings, reportIssue));
       }
     }
     outputs = nextOutputs;
@@ -400,14 +455,44 @@ export async function runRecipe(image, steps, selections, { stopAt, signal } = {
   return { outputs, issues };
 }
 
+export function exportSurface(image, settings) {
+  if (settings.format === 'jpeg') return background(image, settings.background);
+  if (settings.format === 'png' && settings.pngFlatten) return background(image, settings.pngBackground);
+  return image;
+}
+
 export async function encode(image, settings) {
   const mime = 'image/' + settings.format;
-  const surface = settings.format === 'jpeg' ? background(image, settings.background) : image;
-  const blob = await new Promise(resolve => surface.toBlob(resolve, mime, settings.quality / 100));
+  const surface = exportSurface(image, settings);
+  const nativeEncode = quality => new Promise(resolve => surface.toBlob(resolve, mime, quality / 100));
+  const advancedWebP = settings.format === 'webp' && settings.webpMode && settings.webpMode !== 'browser';
+  const blob = advancedWebP ? null : await nativeEncode(settings.format === 'jpeg' && settings.jpegGoal === 'size' ? 100 : settings.quality);
   if (blob?.type !== mime && settings.format === 'webp') {
-    const { encodeWebP } = await import('./webp.js');
-    return encodeWebP(context(surface).getImageData(0, 0, surface.width, surface.height), settings.quality);
+    const { encodeWebP } = await import('../export/webp.js');
+    return encodeWebP(readPixels(surface), settings);
   }
   if (blob?.type !== mime) throw new Error(settings.format.toUpperCase() + ' encoding is unavailable in this browser.');
+  if (settings.format === 'jpeg' && settings.jpegGoal === 'size' && blob.size > settings.targetSize * 1024) {
+    return encodeJpegToSize(nativeEncode, settings.targetSize);
+  }
   return blob;
+}
+
+async function encodeJpegToSize(encodeQuality, targetKiB) {
+  let lowestQuality = 1;
+  let highestQuality = 99;
+  let best;
+  while (lowestQuality <= highestQuality) {
+    const quality = Math.floor((lowestQuality + highestQuality) / 2);
+    const candidate = await encodeQuality(quality);
+    if (candidate?.type !== 'image/jpeg') throw new Error('JPEG encoding failed.');
+    if (candidate.size <= targetKiB * 1024) {
+      best = candidate;
+      lowestQuality = quality + 1;
+    } else {
+      highestQuality = quality - 1;
+    }
+  }
+  if (!best) throw new Error('JPEG could not fit within ' + targetKiB + ' KiB at this resolution.');
+  return best;
 }

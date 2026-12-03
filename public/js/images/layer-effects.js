@@ -1,17 +1,20 @@
-import { canvas, context, editPixels, readPixels, renderBlur, rgb } from './canvas.js';
+import { context, editPixels, readPixels, renderBlur, rgb, validateCanvasSize } from './canvas.js';
+import { spreadAlpha } from './alpha-mask.js';
 
 // Four standard deviations include the visible tail even for an opaque mask.
 const blurMargin = radius => 4 * radius;
 
-function outsideEffect(image, { color, opacity, offsetX, offsetY, blur, expand }) {
+function outsideEffect(image, { color, opacity, offsetX, offsetY, blur, expand, spread = 0 }) {
   if (opacity === 0) return image;
 
-  const margin = expand ? blurMargin(blur) : 0;
+  const margin = expand ? blurMargin(blur) + spread : 0;
   const left = expand ? Math.max(0, margin - offsetX) : 0;
   const top = expand ? Math.max(0, margin - offsetY) : 0;
   const width = image.width + left + (expand ? Math.max(0, margin + offsetX) : 0);
   const height = image.height + top + (expand ? Math.max(0, margin + offsetY) : 0);
-  const result = renderBlur(image, width, height, blur, left + offsetX, top + offsetY);
+  validateCanvasSize(width, height);
+  const mask = spread ? spreadAlpha(image, spread) : image;
+  const result = renderBlur(mask, width, height, blur, left + offsetX - spread, top + offsetY - spread);
 
   const drawing = context(result);
   drawing.globalCompositeOperation = 'source-in';
@@ -117,8 +120,9 @@ export const layerEffects = {
 
 export function effectFraming(type, settings) {
   if (!settings.opacity) return null;
-  if (type === 'dropShadow' && settings.expand && (settings.offsetX || settings.offsetY || settings.blur)) {
-    return { offsetX: settings.offsetX, offsetY: settings.offsetY, blur: settings.blur };
+  if (type === 'dropShadow' && settings.expand && (settings.offsetX || settings.offsetY || settings.blur || settings.spread)) {
+    const { offsetX, offsetY, blur, spread } = settings;
+    return spread ? { offsetX, offsetY, blur, spread } : { offsetX, offsetY, blur };
   }
   if (type === 'outerGlow' && settings.radius) return { radius: settings.radius };
   return null;

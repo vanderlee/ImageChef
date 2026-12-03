@@ -1,4 +1,4 @@
-import { blackAndWhite, paletteNames } from './palettes.js';
+import { blackAndWhite, paletteNames } from '../images/palettes.js';
 
 const number = (label, value, min, max) => ({ label, value, min, max });
 const flag = (label) => ({ label, value: false });
@@ -18,15 +18,41 @@ const shadowFields = {
 
 export const operations = {
   resize: {
-    name: 'Resize', icon: '↔', description: 'Fit within a size limit',
+    name: 'Resize', icon: '↔', description: 'Stretch, fit, or contain within a target size',
     fields: {
-      width: number('Maximum width', 1024, 1, 16384),
-      height: number('Maximum height', 1024, 1, 16384),
-      upscale: flag('Allow upscaling'),
+      mode: choice('Resize mode', 'fit', ['stretch', 'fit', 'contain']),
+      units: choice('Size unit', 'pixels', ['pixels', 'percentage']),
+      percentage: { ...number('Width (%)', 100, 1, 1638400), sliderMax: 400 },
+      heightPercentage: { ...number('Height (%)', 100, 1, 1638400), sliderMax: 400 },
+      limitOutputSize: flag('Limit output size'),
+      width: number('Width (px)', 1024, 1, 16384),
+      height: number('Height (px)', 1024, 1, 16384),
+      lockBounds: { ...flag('Lock output bounds'), optional: true },
+      lockPercentage: { label: 'Lock percentages', value: true },
+      pixelArt: { ...flag('Pixel art'), optional: true },
     },
   },
   intensity: {
     name: 'Intensity to Transparency', icon: '◐', description: 'Turn brightness into opacity', fields: {},
+  },
+  paperToTransparency: {
+    name: 'Paper to Transparency', icon: '◩', description: 'Remove flat paper color or clean up an alpha matte',
+    fields: {
+      mode: choice('Method', 'paper', ['paper', 'matte']),
+      matte: color('Paper or matte color', '#ffffff'),
+      tolerance: number('Tolerance (%)', 2, 0, 100),
+      softness: number('Softness (%)', 98, 0, 100),
+      edgesOnly: { label: 'Edges only', value: true },
+      decontaminate: { label: 'Remove paper color from edges', value: true },
+    },
+  },
+  morphAlpha: {
+    name: 'Grow / Shrink Alpha', icon: '◈', description: 'Expand or contract the visible silhouette',
+    fields: {
+      mode: choice('Mode', 'grow', ['grow', 'shrink']),
+      radius: number('Radius (px)', 1, 0, 32),
+      shape: choice('Shape', 'round', ['round', 'square']),
+    },
   },
   clearAlpha: {
     name: 'Clear faint pixels', icon: '✦', description: 'Clear pixels below an alpha cutoff',
@@ -82,7 +108,19 @@ export const operations = {
   },
   dropShadow: {
     name: 'Drop Shadow', icon: '◩', description: 'Cast a shadow behind the silhouette', group: 'Layer effects',
-    fields: { ...shadowFields, expand: flag('Expand canvas') },
+    fields: { ...shadowFields, spread: { ...number('Spread (px)', 0, 0, 32), optional: true },
+      expand: flag('Expand canvas') },
+  },
+  watermark: {
+    name: 'Watermark', icon: '◈', description: 'Place a logo or image over the output', group: 'Layer effects',
+    fields: {
+      position: choice('Position', 'bottom right', [
+        'top left', 'top center', 'top right', 'center left', 'center', 'center right',
+        'bottom left', 'bottom center', 'bottom right',
+      ]),
+      size: number('Size (% of canvas)', 25, 1, 100),
+      opacity: opacity(100),
+    },
   },
   colorOverlay: {
     name: 'Color Overlay', icon: '◉', description: 'Recolor the silhouette', group: 'Layer effects',
@@ -115,6 +153,10 @@ export const operations = {
     name: 'Hue / Saturation', icon: '◕', description: 'Shift hues and adjust color intensity', group: 'Adjustments and filters',
     fields: { hue: number('Hue shift (°)', 0, -180, 180), saturation: number('Saturation change (%)', 0, -100, 100) },
   },
+  contrast: {
+    name: 'Brightness / Contrast', icon: '◑', description: 'Lighten or darken and adjust tonal contrast', group: 'Adjustments and filters',
+    fields: { brightness: number('Brightness change (%)', 0, -100, 100), amount: number('Contrast change (%)', 0, -100, 100) },
+  },
   levels: {
     name: 'Levels', icon: '▥', description: 'Adjust shadows, highlights, and midtones', group: 'Adjustments and filters',
     fields: { black: number('Black point', 0, 0, 254), white: number('White point', 255, 1, 255),
@@ -134,6 +176,7 @@ export const operations = {
       palette: choice('Palette', 'levels', ['levels', blackAndWhite, ...paletteNames]),
       levels: number('Levels per channel', 4, 2, 256),
       dithering: choice('Dithering', 'none', ['none', 'ordered', 'floydSteinberg']),
+      ditheringAmount: { ...number('Dithering amount (%)', 100, 0, 100), optional: true },
     },
   },
   gaussianBlur: {
@@ -157,23 +200,88 @@ export const operations = {
 
 export const exportFields = {
   format: choice('Format', 'png', ['png', 'webp', 'jpeg']),
+  webpMode: { ...choice('WebP compression', 'browser', ['browser', 'lossy', 'lossless', 'nearLossless']), optional: true },
+  webpGoal: { ...choice('WebP target', 'quality', ['quality', 'size', 'psnr']), optional: true },
+  jpegGoal: { ...choice('JPEG target', 'quality', ['quality', 'size']), optional: true },
   quality: number('Quality (%)', 90, 1, 100),
+  targetSize: { ...number('Target size (KiB)', 256, 1, 1048576), optional: true },
+  webpPsnr: { ...number('Target PSNR (dB)', 40, 1, 99), optional: true },
+  webpNearLossless: { ...number('Near-lossless fidelity (%)', 60, 0, 99), optional: true },
+  webpEffort: { ...number('Encoding effort', 4, 0, 6), optional: true },
+  webpAlphaQuality: { ...number('Alpha quality (%)', 100, 0, 100), optional: true },
+  webpExact: { ...flag('Preserve RGB under transparent pixels'), optional: true },
+  webpAlphaCompression: { ...choice('Alpha compression', 'lossless', ['lossless', 'none']), optional: true },
+  webpAlphaFilter: { ...choice('Alpha filtering', 'fast', ['none', 'fast', 'best']), optional: true },
+  webpFilterStrength: { ...number('Deblocking strength', 60, 0, 100), optional: true },
+  webpFilterSharpness: { ...number('Deblocking sharpness', 0, 0, 7), optional: true },
+  webpAutoFilter: { ...flag('Automatically tune deblocking'), optional: true },
+  webpPasses: { ...number('Target search passes', 6, 1, 10), optional: true },
+  pngFlatten: { ...flag('Fill PNG transparency'), optional: true },
+  pngBackground: { ...color('PNG background', '#ffffff'), optional: true },
   background: color('JPEG background', '#ffffff'),
+  closeAfterExport: { ...flag('Close image after output'), optional: true },
 };
+
+export function exportFieldVisible(key, settings) {
+  const { format, webpMode, webpGoal, jpegGoal } = settings;
+  const webpLossy = format === 'webp' && webpMode === 'lossy';
+  const webpTarget = webpLossy && webpGoal !== 'quality';
+  switch (key) {
+    case 'quality': return (format === 'webp' && (webpMode === 'browser' || (webpLossy && !webpTarget)))
+      || (format === 'jpeg' && jpegGoal === 'quality');
+    case 'targetSize': return (format === 'jpeg' && jpegGoal === 'size') || (webpLossy && webpGoal === 'size');
+    case 'webpMode': return format === 'webp';
+    case 'webpGoal': return webpLossy;
+    case 'webpPsnr': return webpLossy && webpGoal === 'psnr';
+    case 'webpPasses': return webpTarget;
+    case 'webpNearLossless': return format === 'webp' && webpMode === 'nearLossless';
+    case 'webpEffort':
+    case 'webpExact': return format === 'webp' && webpMode !== 'browser';
+    case 'webpFilterStrength':
+    case 'webpFilterSharpness': return webpLossy && !settings.webpAutoFilter;
+    case 'webpAlphaFilter': return webpLossy && settings.webpAlphaCompression === 'lossless';
+    case 'webpAlphaCompression':
+    case 'webpAlphaQuality':
+    case 'webpAutoFilter': return webpLossy;
+    case 'jpegGoal':
+    case 'background': return format === 'jpeg';
+    case 'pngFlatten': return format === 'png';
+    case 'pngBackground': return format === 'png' && settings.pngFlatten;
+    default: return true;
+  }
+}
 
 const cleanupSteps = [{ type: 'clearAlpha' }, { type: 'trim' }];
 const extractionSteps = [{ type: 'extract' }, { type: 'trim', settings: { threshold: 5 } }];
 
+export const defaultPreset = {
+  name: 'Trim transparency', description: 'Remove faint pixels and crop away transparent edges. Save as WebP.',
+  icon: operations.trim.icon, steps: cleanupSteps, format: 'webp', quality: 50,
+};
+
 export const presets = [
-  { name: 'Sticker cutout', description: 'Clear · Trim · Contour · WebP', icon: '✦', tone: 'mint',
+  { name: 'Sticker cutout', description: 'Clean up transparent edges and outline the image like a sticker. Save as WebP.', icon: '✦', tone: 'mint',
     steps: [...cleanupSteps, { type: 'contour' }], format: 'webp' },
-  { name: 'Extract & pad', description: 'Extract · Trim · Clear · Trim · Pad · PNG', icon: '⌑', tone: 'violet',
+  { name: 'Extract & pad', description: 'Clean up the edges of each selected region and add transparent padding. Save each part as PNG.', icon: operations.pad.icon,
     steps: [...extractionSteps, ...cleanupSteps, { type: 'pad' }], format: 'png' },
-  { name: 'Resize JPEG', description: 'Fit to 1024 × 1024', steps: [{ type: 'resize' }], format: 'jpeg', quality: 60 },
-  { name: 'Intensity to alpha', description: 'Brightness to opacity', steps: [{ type: 'intensity' }], format: 'webp', quality: 92 },
-  { name: 'Trim transparency', description: 'Clear · Trim · WebP', steps: cleanupSteps, format: 'webp', quality: 50 },
-  { name: 'Contour border', description: 'Black outline · WebP', steps: [{ type: 'contour' }], format: 'webp', quality: 92 },
-  { name: 'Extract parts', description: 'Select regions · Trim · WebP', steps: extractionSteps, format: 'webp' },
+  { name: 'Resize JPEG', description: 'Fit the image within 1024 × 1024 pixels and save as JPEG.',
+    icon: operations.resize.icon,
+    steps: [{ type: 'resize', settings: { units: 'percentage', limitOutputSize: true } }], format: 'jpeg', quality: 60 },
+  { name: 'Intensity to alpha', description: 'Turn brightness into opacity, making darker pixels more transparent. Save as WebP.',
+    icon: operations.intensity.icon, steps: [{ type: 'intensity' }], format: 'webp', quality: 92 },
+  defaultPreset,
+  { name: 'White Paper', description: 'Remove light paper from scans and save as transparent PNG.',
+    icon: operations.paperToTransparency.icon, steps: [{ type: 'paperToTransparency' }], format: 'png' },
+  { name: 'White Matte', description: 'Remove white fringe from existing transparency and save as PNG.',
+    icon: operations.paperToTransparency.icon,
+    steps: [{ type: 'paperToTransparency', settings: { mode: 'matte' } }], format: 'png' },
+  { name: 'Black Matte', description: 'Remove black fringe from existing transparency and save as PNG.',
+    icon: operations.paperToTransparency.icon,
+    steps: [{ type: 'paperToTransparency', settings: { mode: 'matte', matte: '#000000' } }], format: 'png' },
+  { name: 'Contour border', description: 'Add a black outline around visible pixels and save as WebP.',
+    icon: operations.contour.icon, steps: [{ type: 'contour' }], format: 'webp', quality: 92 },
+  { name: 'Extract parts', description: 'Crop each selected region, trim transparent edges, and save each part as WebP.',
+    icon: operations.extract.icon, steps: extractionSteps, format: 'webp' },
 ];
 
 function defaults(fields) {
@@ -197,13 +305,14 @@ export function makeRecipe(preset) {
     settings.quality = preset.quality ?? settings.quality;
   }
   const steps = (preset?.steps ?? []).map(({ type, settings }) => makeStep(type, settings));
-  return { name: preset?.name ?? 'Untitled recipe', steps, export: settings };
+  return { name: preset?.name ?? 'Untitled recipe', description: preset?.description ?? '', steps, export: settings };
 }
 
 export function serializeRecipe(recipe) {
   return JSON.stringify({
     version: 2,
     name: recipe.name,
+    description: recipe.description,
     steps: recipe.steps.map(({ type, enabled, settings }) => ({ type, enabled, settings })),
     export: recipe.export,
   }, null, 2);
@@ -233,6 +342,8 @@ export function parseRecipe(source) {
   if (typeof data.name !== 'string' || data.name.length > 120 || !Array.isArray(data.steps)) {
     throw new Error('The recipe needs a name and a list of steps.');
   }
+  const description = Object.hasOwn(data, 'description') ? data.description : '';
+  if (typeof description !== 'string') throw new Error('The recipe description must be text.');
 
   let extractionCount = 0;
   const steps = data.steps.flatMap((step, index) => {
@@ -244,6 +355,8 @@ export function parseRecipe(source) {
     let settings;
     if (step.type === 'trim') {
       settings = validateTrimSettings(step.settings, fields, label);
+    } else if (step.type === 'resize' && step.settings && !Object.hasOwn(step.settings, 'units')) {
+      settings = migrateResizeSettings(step.settings, fields, label);
     } else if (step.type === 'posterize' && step.settings && !Object.hasOwn(step.settings, 'palette')
       && !Object.hasOwn(step.settings, 'dithering')) {
       settings = validateFields(step.settings, { levels: fields.levels }, label);
@@ -255,7 +368,27 @@ export function parseRecipe(source) {
       ? migrateStep(step.type, settings, step.enabled)
       : [makeStep(step.type, settings, step.enabled)];
   });
-  return { name: data.name, steps, export: validateFields(data.export, exportFields, 'Export') };
+  return { name: data.name, description, steps, export: validateFields(data.export, exportFields, 'Export') };
+}
+
+function migrateResizeSettings(values, fields, label) {
+  const { width, height, lockBounds, pixelArt, percentage, limitOutputSize } = fields;
+  const legacyFields = { width, height, lockBounds, pixelArt, percentage: { ...percentage, optional: true } };
+  if (!Object.hasOwn(values, 'upscale')) {
+    const settings = validateFields(values, { ...legacyFields, limitOutputSize }, label);
+    return { ...settings, units: 'percentage', heightPercentage: settings.percentage };
+  }
+
+  const { mode, upscale, ...settings } = validateFields(values, {
+    ...legacyFields, mode: { ...choice('Sizing mode', 'fit', ['fit', 'percentage']), optional: true },
+    upscale: flag('Allow upscaling'),
+  }, label);
+
+  if (mode === 'percentage') {
+    return { ...settings, units: 'percentage', heightPercentage: settings.percentage };
+  }
+  if (upscale) return { ...settings, percentage: 100 };
+  return { ...settings, units: 'percentage', limitOutputSize: true, percentage: 100, heightPercentage: 100 };
 }
 
 function validateTrimSettings(settings, fields, label) {

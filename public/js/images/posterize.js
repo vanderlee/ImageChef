@@ -9,17 +9,19 @@ const bayer = [
 ];
 const clampChannel = value => Math.min(255, Math.max(0, value));
 
-export function posterize(image, { palette, levels, dithering }) {
+export function posterize(image, { palette, levels, dithering, ditheringAmount = 100 }) {
   if (palette === 'levels' && levels === 256) return image;
 
   const grayscale = palette === blackAndWhite;
   const intervals = palette === 'levels' ? levels - 1 : 0;
   const nearest = grayscale || intervals ? null : nearestPaletteColor(palette);
-  const cache = nearest && dithering === 'none' ? new Map() : null;
+  const strength = ditheringAmount / 100;
+  const ordered = strength > 0 && dithering === 'ordered';
+  const diffusion = strength > 0 && dithering === 'floydSteinberg';
+  const cache = nearest && !ordered && !diffusion ? new Map() : null;
   // Ordered dithering shifts values by up to half a quantization interval.
   // Named color palettes use a fixed interval because their spacing varies.
-  const interval = grayscale ? 255 : intervals ? 255 / intervals : 64;
-  const diffusion = dithering === 'floydSteinberg';
+  const orderedInterval = (grayscale ? 255 : intervals ? 255 / intervals : 64) * strength;
   const { width, height } = image;
   let errors = diffusion ? new Float32Array((width + 2) * 3) : null;
   let nextErrors = diffusion ? new Float32Array(errors.length) : null;
@@ -33,7 +35,7 @@ export function posterize(image, { palette, levels, dithering }) {
         if (!pixels[offset + 3]) continue;
 
         const tone = grayscale ? brightness(pixels[offset], pixels[offset + 1], pixels[offset + 2]) : 0;
-        const bias = dithering === 'ordered' ? (0.5 - (bayer[row % 4][column % 4] + 0.5) / 16) * interval : 0;
+        const bias = ordered ? (0.5 - (bayer[row % 4][column % 4] + 0.5) / 16) * orderedInterval : 0;
         const errorOffset = (column + 1) * 3;
         for (let channel = 0; channel < 3; channel++) {
           const value = grayscale ? tone : pixels[offset + channel];
@@ -62,7 +64,7 @@ export function posterize(image, { palette, levels, dithering }) {
           pixels[offset + channel] = match[channel];
           if (diffusion) {
             // Use the stored 8-bit color when propagating quantization error.
-            const error = (input[channel] - pixels[offset + channel]) / 16;
+            const error = (input[channel] - pixels[offset + channel]) * strength / 16;
             const position = errorOffset + channel;
             errors[position + 3] += error * 7;
             nextErrors[position - 3] += error * 3;
