@@ -6,6 +6,8 @@ test('download names sanitize invalid characters, preserve inner dots, and use t
   assert.equal(safeName(' ..a<b>:c/d\\e|f?g*h" . '), 'a-b--c-d-e-f-g-h-');
   assert.equal(safeName(' ... '), 'image');
   assert.equal(safeName('a'.repeat(101)), 'a'.repeat(100));
+  assert.equal(safeName('a'.repeat(99) + '\u{1F34A}'), 'a'.repeat(99));
+  assert.equal(safeName('a'.repeat(99) + '.png'), 'a'.repeat(99));
   assert.equal(outputName('scan.v2.png', 3, 'jpeg'), 'scan.v2-part-3.jpg');
 });
 
@@ -62,6 +64,8 @@ test('ZIP stores UTF-8 filenames, payloads, CRCs, and matching directory offsets
 test('ZIP rejects count and size overflow before reading payloads', async () => {
   await assert.rejects(makeZip(new Array(65536)), /Too many files/);
   await assert.rejects(makeZip([{ name: 'large.png', blob: { size: 2 ** 32 } }]), /4 GB ZIP limit/);
+  await assert.rejects(makeZip([{ name: 'a', blob: { size: 2 ** 32 - 40 } }]), /4 GB ZIP limit/);
+  await assert.rejects(makeZip([{ name: 'é'.repeat(32768), blob: new Blob() }]), /filename is too long/);
 });
 
 test('ZIP observes cancellation before it reads and after an in-flight read', async () => {
