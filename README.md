@@ -4,7 +4,7 @@ ImageChef is a static, browser-local image recipe editor. It runs without an app
 
 ## Run locally
 
-From this directory, run `python -m http.server 8000 --bind 127.0.0.1 --directory public` and open `http://127.0.0.1:8000` in your browser. To deploy, use `public/` as the document root on any static host. Serve WebAssembly files as `application/wasm`.
+From this directory, run `npm ci` to install dependencies and copy the browser assets into `public/vendor/`. Then run `python -m http.server 8000 --bind 127.0.0.1 --directory public` and open `http://127.0.0.1:8000` in your browser. For deployment, run `npm ci --omit=dev` and publish `public/` as the document root. Serve WebAssembly files as `application/wasm`.
 
 Choose a premade recipe or add operations to a blank recipe, then drop in your images. Use the preview selector to inspect the original, an enabled step, or the final result. If you add Extract Parts, draw and save selections for each image you want to include. Use Export images to download the full recipe results.
 
@@ -14,7 +14,7 @@ Saved and imported recipes stay in the recipe list across refreshes in the same 
 
 The app limits working canvases to 16,384 pixels per side and 16,777,216 pixels total. A file or part that exceeds those limits is reported individually. ZIP files use stored entries because JPEG, PNG, and WebP are already compressed.
 
-The WebP fallback bundles the scalar encoder and options from [@jsquash/webp 1.5.0](https://www.npmjs.com/package/@jsquash/webp/v/1.5.0) under `public/vendor/webp/`, with its upstream licenses. It is loaded only when the browser's canvas cannot encode WebP.
+The installer copies the standalone picker and the scalar WebP encoder, including their licenses. ImageChef loads the encoder on demand for WebP export. [Vanderlee Colorpicker](https://github.com/vanderlee/colorpicker) · [@jsquash/webp](https://www.npmjs.com/package/@jsquash/webp)
 
 ## Run the tests
 

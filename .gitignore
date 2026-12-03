@@ -1,5 +1,7 @@
 .idea
 /.playwright-mcp/
 /node_modules/
+/public/vendor/colorpicker/
+/public/vendor/webp/
 /test-results/
 /playwright-report/

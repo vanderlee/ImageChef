@@ -1,4 +1,5 @@
-@layer reset, ui, responsive;
+@layer reset, vendor, ui, responsive;
+@import url('../vendor/colorpicker/jquery.colorpicker.css') layer(vendor);
 
 @layer reset {
   :root {
@@ -235,7 +236,149 @@
   .numeric-controls input { width: 100%; margin: 0; }
   .numeric-controls input[type="number"] { padding-inline: 5px; font-size: .875rem; }
   .field:has([type="checkbox"]) { grid-column: 1 / -1; display: flex; align-items: center; }
-  .field [type="color"] { width: 100%; cursor: pointer; }
+  .color-trigger {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+  .color-trigger { padding-inline: 8px; }
+  .color-swatch {
+    flex: none;
+    width: 1.25rem;
+    height: 1.25rem;
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    background: var(--swatch);
+  }
+  #color-picker {
+    position: fixed;
+    inset: auto;
+    margin: 0;
+    width: 400px;
+    max-width: calc(100vw - 16px);
+    max-height: calc(100dvh - 16px);
+    padding: 12px;
+    overflow: hidden;
+    background: var(--panel);
+    color: inherit;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    box-shadow: 0 8px 26px #0004;
+  }
+  #color-picker:popover-open {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  #color-picker form {
+    display: grid;
+    grid-template-rows: minmax(0, 1fr) auto;
+    min-height: 0;
+    margin-top: 10px;
+  }
+  #color-picker-widget {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 3px;
+  }
+  #color-picker .dialog-actions {
+    flex-wrap: nowrap;
+    border-top: 1px solid var(--border);
+    padding-top: 8px;
+    margin-top: 6px;
+  }
+  #color-picker .ui-colorpicker table {
+    display: grid;
+    grid-template-columns: 130px 22px repeat(2, minmax(0, 1fr));
+    grid-template-rows: repeat(7, 24px) auto;
+    grid-template-areas:
+      "map bar hsv lab"
+      "map bar hsv lab"
+      "map bar hsv lab"
+      "map bar rgb cmyk"
+      "map bar rgb cmyk"
+      "preview preview rgb cmyk"
+      "hex hex alpha cmyk"
+      "swatches swatches swatches swatches";
+    gap: 3px 6px;
+  }
+  #color-picker tbody, #color-picker tr { display: contents; }
+  #color-picker td { padding: 0; }
+  #color-picker td:not([class*="-container"]) { display: none; }
+  .ui-colorpicker-map-container { grid-area: map; }
+  .ui-colorpicker-bar-container { grid-area: bar; }
+  .ui-colorpicker-hsv-container { grid-area: hsv; }
+  .ui-colorpicker-rgb-container { grid-area: rgb; }
+  .ui-colorpicker-lab-container { grid-area: lab; }
+  .ui-colorpicker-cmyk-container { grid-area: cmyk; }
+  .ui-colorpicker-alpha-container { grid-area: alpha; }
+  .ui-colorpicker-hex-container { grid-area: hex; }
+  .ui-colorpicker-preview-container { grid-area: preview; }
+  .ui-colorpicker-swatches-container { grid-area: swatches; }
+  #color-picker .ui-colorpicker-border { border-color: var(--border); border-radius: 6px; }
+  #color-picker .ui-colorpicker-map,
+  #color-picker .ui-colorpicker-bar { box-sizing: content-box; }
+  #color-picker .ui-colorpicker-preview,
+  #color-picker .ui-colorpicker-hex { text-align: left; }
+  #color-picker .ui-colorpicker-hex label { margin-right: 5px; }
+  #color-picker .ui-colorpicker-hex-input { font-variant-numeric: tabular-nums; }
+  #color-picker input[type="number"], #color-picker input[type="text"] {
+    min-height: 24px;
+    padding: 2px 4px;
+    font-size: .8rem;
+  }
+  #color-picker :is(.ui-colorpicker-hsv, .ui-colorpicker-rgb, .ui-colorpicker-alpha,
+      .ui-colorpicker-lab, .ui-colorpicker-cmyk) > div {
+    display: grid;
+    grid-template-columns: 13px 10px minmax(0, 1fr) 12px;
+    align-items: center;
+    gap: 4px;
+    height: 24px;
+    margin-bottom: 3px;
+    font-size: .8rem;
+  }
+  #color-picker :is(.ui-colorpicker-lab, .ui-colorpicker-cmyk) > div {
+    grid-template-columns: 10px minmax(0, 3rem) 12px;
+  }
+  #color-picker .ui-colorpicker-number { width: 100%; margin: 0; }
+  #color-picker input[type="radio"] { margin: 0; accent-color: var(--mint); }
+  #color-picker .ui-colorpicker-unit { font-size: .7rem; }
+  #color-picker .ui-colorpicker-alpha:has(:disabled) { opacity: .6; }
+  #color-picker .ui-colorpicker-swatches {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 3px;
+    width: 100% !important;
+    height: auto;
+    padding: 5px;
+    background: var(--raised);
+  }
+  #color-picker .ui-colorpicker-swatch {
+    width: 16px;
+    height: 16px;
+    border: 1px solid var(--border);
+    border-radius: 3px;
+  }
+  @media (max-width: 399px) {
+    #color-picker .ui-colorpicker table {
+      grid-template-columns: 130px 22px minmax(0, 1fr);
+      grid-template-rows: repeat(11, 24px) auto;
+      grid-template-areas:
+        "map bar hsv"
+        "map bar hsv"
+        "map bar hsv"
+        "map bar rgb"
+        "map bar rgb"
+        "preview preview rgb"
+        "hex hex alpha"
+        "lab lab cmyk"
+        "lab lab cmyk"
+        "lab lab cmyk"
+        ". . cmyk"
+        "swatches swatches swatches";
+    }
+  }
+
   .export-fields { padding: 12px 13px; border-top: 1px solid var(--border); }
   .export-fields h3, .export-fields .fields { margin-bottom: 8px; }
   .preview-heading select { flex: 0 1 auto; max-width: 38%; }

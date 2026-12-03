@@ -3,6 +3,7 @@ import { deleteSavedRecipe, openRecipeLibrary, readSavedRecipes, writeSavedRecip
 import { canvas, isAnimated, extractionKey, selectionStatus } from '../images/images.js';
 import { processImage, releaseImages } from '../images/pipeline.js';
 import { openSelectionEditor } from './selection-editor.js';
+import { createColorField } from './color-picker.js';
 import { download, makeZip, outputName, safeName } from '../export/downloads.js';
 
 const byId = (id) => document.getElementById(id);
@@ -403,8 +404,23 @@ function renderWatermarkImage(step) {
 
 function renderFields(definitions, values, onChange, visible = () => true) {
   const fields = document.createDocumentFragment();
+  let opacityControl;
+  let opacitySlider;
   for (const [key, field] of Object.entries(definitions)) {
     if (!visible(key)) continue;
+    if (!field.options && typeof field.value === 'string') {
+      const readOpacity = key === 'color' && typeof values.opacity === 'number' ? () => values.opacity : undefined;
+      fields.append(createColorField(key, field.label, values[key] ?? field.value, (color, opacity) => {
+        values[key] = color;
+        if (readOpacity) {
+          values.opacity = opacity;
+          opacityControl.value = opacity;
+          opacitySlider.value = opacity;
+        }
+        onChange(key);
+      }, readOpacity));
+      continue;
+    }
     let label = element('label', 'field');
     const control = document.createElement(field.options ? 'select' : 'input');
     if (field.options) {
@@ -424,7 +440,7 @@ function renderFields(definitions, values, onChange, visible = () => true) {
       control.max = field.max;
       control.step = '1';
     } else {
-      control.type = typeof field.value === 'boolean' ? 'checkbox' : 'color';
+      control.type = 'checkbox';
     }
     control.dataset.setting = key;
     control.value = values[key];
@@ -462,6 +478,10 @@ function renderFields(definitions, values, onChange, visible = () => true) {
       onChange(key);
     });
     if (slider) {
+      if (key === 'opacity') {
+        opacityControl = control;
+        opacitySlider = slider;
+      }
       const numericControls = element('div', 'numeric-controls');
       numericControls.append(slider, control);
       label.append(element('span', '', field.label), numericControls);
@@ -1468,7 +1488,7 @@ matchMedia('(max-width: 760px)').addEventListener('change', () => setDrawer(''))
 window.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
   clearDropOverlay();
-  if (!document.querySelector('dialog[open]')) setDrawer('', true);
+  if (!document.querySelector('dialog[open], #color-picker:popover-open')) setDrawer('', true);
 });
 
 const themeModes = [
