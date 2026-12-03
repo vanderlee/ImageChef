@@ -15,3 +15,15 @@ Saved and imported recipes stay in the recipe list across refreshes in the same 
 The app limits working canvases to 16,384 pixels per side and 16,777,216 pixels total. A file or part that exceeds those limits is reported individually. ZIP files use stored entries because JPEG, PNG, and WebP are already compressed.
 
 The WebP fallback bundles the scalar encoder and options from [@jsquash/webp 1.5.0](https://www.npmjs.com/package/@jsquash/webp/v/1.5.0) under `public/vendor/webp/`, with its upstream licenses. It is loaded only when the browser's canvas cannot encode WebP.
+
+## Run the tests
+
+Use Node.js 24 and Python 3. From the project root, run:
+
+```sh
+npm ci
+npx playwright install chromium
+npm test
+```
+
+`npm run test:unit` runs the Node tests. `npm run test:browser` runs the Playwright tests in headless Chromium and starts the local Python server if needed. If port 8000 already serves ImageChef at a different path, set `IMAGECHEF_TEST_URL` to the app's base URL with a trailing slash.

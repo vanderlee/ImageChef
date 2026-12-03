@@ -1,0 +1,217 @@
+import { readFile } from 'node:fs/promises';
+import { expect, test } from '@playwright/test';
+import { makeRecipe, makeStep, serializeRecipe } from '../../public/js/recipes/recipes.js';
+
+async function importRecipe(page, recipe) {
+  await page.locator('#recipe-file').setInputFiles({
+    name: 'recipe.json', mimeType: 'application/json', buffer: Buffer.from(serializeRecipe(recipe)),
+  });
+  await expect(page.locator('#notice')).toHaveText('Recipe imported.');
+}
+
+async function sampleImage(page, name = 'sample.png') {
+  const data = await page.evaluate(() => {
+    const surface = new OffscreenCanvas(48, 32);
+    const drawing = surface.getContext('2d');
+    drawing.fillStyle = '#ff0000';
+    drawing.fillRect(0, 0, 24, 32);
+    drawing.fillStyle = '#0000ff';
+    drawing.fillRect(24, 0, 24, 32);
+    return surface.convertToBlob().then(blob => blob.arrayBuffer()).then(buffer => Array.from(new Uint8Array(buffer)));
+  });
+  return { name, mimeType: 'image/png', buffer: Buffer.from(data) };
+}
+
+async function canvasPixels(locator) {
+  return locator.evaluate(surface => ({
+    width: surface.width,
+    height: surface.height,
+    pixels: Array.from(surface.getContext('2d').getImageData(0, 0, surface.width, surface.height).data),
+  }));
+}
+
+async function downloadedPixels(page, download) {
+  const file = await readFile(await download.path());
+  return page.evaluate(async bytes => {
+    const bitmap = await createImageBitmap(new Blob([new Uint8Array(bytes)], { type: 'image/png' }));
+    try {
+      const surface = new OffscreenCanvas(bitmap.width, bitmap.height);
+      const drawing = surface.getContext('2d');
+      drawing.drawImage(bitmap, 0, 0);
+      return {
+        width: bitmap.width,
+        height: bitmap.height,
+        pixels: Array.from(drawing.getImageData(0, 0, bitmap.width, bitmap.height).data),
+      };
+    } finally {
+      bitmap.close();
+    }
+  }, [...file]);
+}
+
+test.beforeEach(async ({ page }) => {
+  await page.goto('./');
+  await expect(page.locator('#preview-view option').first()).toHaveText('Final result');
+  await page.locator('#auto-download').uncheck();
+});
+
+test('rotate step preview matches the downloaded PNG and closing after output removes the input', async ({ page }) => {
+  const recipe = makeRecipe();
+  recipe.name = 'Quarter turn';
+  recipe.steps = [makeStep('rotate', { rotation: '90' }), makeStep('flip', { horizontal: true }, false)];
+  recipe.export.closeAfterExport = true;
+  await importRecipe(page, recipe);
+  await page.locator('#files').setInputFiles(await sampleImage(page));
+  const stageSelector = page.locator('#preview-view');
+  await expect(stageSelector.locator('option')).toHaveText(['Final result', 'Original input', '1 · Rotate']);
+  await stageSelector.selectOption({ label: '1 · Rotate' });
+  const preview = page.locator('#preview-stage .comparison-layer.after canvas');
+  await expect(preview).toHaveAttribute('aria-label', '1 · Rotate');
+  const rotated = await canvasPixels(preview);
+  expect([rotated.width, rotated.height]).toEqual([32, 48]);
+  expect(rotated.pixels.slice(0, 4)).toEqual([255, 0, 0, 255]);
+  expect(rotated.pixels.slice(-4)).toEqual([0, 0, 255, 255]);
+
+  const [download] = await Promise.all([page.waitForEvent('download'), page.locator('#export').click()]);
+  expect(download.suggestedFilename()).toBe('sample.png');
+  expect(await downloadedPixels(page, download)).toEqual(rotated);
+  await expect(page.locator('#export')).toBeDisabled();
+});
+
+test('saved extraction can be reviewed after reframing and exported with a skipped file', async ({ page }) => {
+  const recipe = makeRecipe();
+  recipe.name = 'Selected pieces';
+  recipe.steps = [makeStep('rotate'), makeStep('extract')];
+  await importRecipe(page, recipe);
+  const source = await sampleImage(page);
+  await page.locator('#files').setInputFiles([source, { ...source, name: 'skip.png' }]);
+  await expect(page.locator('#preview-stage')).toContainText('Needs selections');
+  await page.getByRole('button', { name: 'Open extraction canvas' }).click();
+  const editor = page.locator('#extract-canvas');
+  await expect(editor).toBeVisible();
+  const bounds = await editor.boundingBox();
+  await page.mouse.move(bounds.x + 4, bounds.y + 4);
+  await page.mouse.down();
+  await page.mouse.move(bounds.x + 20, bounds.y + 20);
+  await page.mouse.up();
+  await page.locator('#save-next').click();
+  await expect(page.locator('#extract-file')).toContainText('skip.png');
+  await page.locator('#skip-image').click();
+
+  await page.locator('#input-list').getByRole('button', { name: 'sample.png', exact: true }).click();
+  const preview = page.locator('#preview-stage .comparison-layer.after canvas');
+  await expect(preview).toHaveAttribute('width', '16');
+  await page.getByRole('button', { name: 'Rotate', exact: true }).click();
+  await page.getByLabel('Clockwise rotation').selectOption('180');
+  await expect(page.locator('#preview-stage')).toContainText('Review selections');
+  await page.getByRole('button', { name: 'Open extraction canvas' }).click();
+  await expect(page.locator('#shape-list')).toContainText('Remove part 1');
+  await page.locator('#save-shapes').click();
+  await expect(preview).toHaveAttribute('width', '16');
+  const part = await canvasPixels(preview);
+  expect(part.pixels.slice(0, 4)).toEqual([0, 0, 255, 255]);
+
+  await page.locator('#export').click();
+  await expect(page.locator('#included-files')).toHaveText('sample-part-1.png');
+  await expect(page.locator('#export-issues')).toContainText('skip.png');
+  const [download] = await Promise.all([page.waitForEvent('download'), page.locator('#download-ready').click()]);
+  expect(download.suggestedFilename()).toBe('sample-part-1.png');
+  expect(await downloadedPixels(page, download)).toEqual(part);
+
+  await page.reload();
+  await expect(page.locator('#recipe-name')).toHaveValue(recipe.name);
+  await expect(page.locator('#export')).toBeDisabled();
+  await page.locator('#files').setInputFiles(source);
+  await expect(page.locator('#preview-stage')).toContainText('Needs selections');
+});
+
+test('legacy draft migrates, can be saved, and survives library reload and deletion', async ({ page }) => {
+  const legacy = {
+    ...JSON.parse(serializeRecipe(makeRecipe())),
+    version: 1,
+    name: 'Legacy cleanup',
+    steps: [{ type: 'cleanup', enabled: true, settings: { threshold: 25 } }],
+    autoDownload: false,
+  };
+  await page.evaluate(draft => localStorage.setItem('imagechef.recipe.v1', JSON.stringify(draft)), legacy);
+  await page.reload();
+  await expect(page.locator('#recipe-name')).toHaveValue(legacy.name);
+  await expect(page.locator('#steps > li')).toHaveCount(2);
+  await page.locator('#save-recipe').click();
+  await expect(page.locator('#notice')).toHaveText('Recipe saved.');
+  await page.locator('#blank-recipe').click();
+  await page.reload();
+
+  await page.locator('#recipe-search').fill(legacy.name);
+  await page.locator('#recipe-library').getByRole('button', { name: legacy.name, exact: true }).click();
+  await expect(page.locator('#steps > li')).toHaveCount(2);
+  const [download] = await Promise.all([page.waitForEvent('download'), page.locator('#export-recipe').click()]);
+  const exported = JSON.parse(await readFile(await download.path(), 'utf8'));
+  expect(exported.version).toBe(2);
+  expect(exported.steps.map(step => step.type)).toEqual(['clearAlpha', 'trim']);
+
+  await page.getByRole('button', { name: 'Delete ' + legacy.name }).click();
+  await page.locator('#confirm-removal').click();
+  await expect(page.getByRole('button', { name: 'Delete ' + legacy.name })).toHaveCount(0);
+  await page.reload();
+  await expect(page.locator('#saved-recipes')).toBeEmpty();
+});
+
+test('invalid recipe import keeps the active draft', async ({ page }) => {
+  await page.locator('#recipe-name').fill('Keep this draft');
+  await page.locator('#recipe-file').setInputFiles({
+    name: 'invalid.json', mimeType: 'application/json', buffer: Buffer.from('{"version":99}'),
+  });
+  await expect(page.locator('#notice')).toContainText('Unsupported recipe version');
+  await expect(page.locator('#recipe-name')).toHaveValue('Keep this draft');
+  await page.reload();
+  await expect(page.locator('#recipe-name')).toHaveValue('Keep this draft');
+});
+
+test('automatic batch export downloads a ZIP with unique entries for duplicate input names', async ({ page }) => {
+  const recipe = makeRecipe();
+  recipe.name = 'Batch output';
+  await importRecipe(page, recipe);
+  await page.locator('#auto-download').check();
+  const source = await sampleImage(page);
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    page.locator('#files').setInputFiles([source, { ...source, name: 'SAMPLE.png' }]),
+  ]);
+  expect(download.suggestedFilename()).toBe('Batch output.zip');
+  await expect(page.locator('#batch-feedback')).toHaveText('Exported 2 images.');
+  const archive = await readFile(await download.path());
+  const footer = archive.length - 22;
+  expect(archive.readUInt32LE(footer)).toBe(0x06054b50);
+  expect(archive.readUInt16LE(footer + 10)).toBe(2);
+  const firstEntry = archive.readUInt32LE(footer + 16);
+  const firstNameSize = archive.readUInt16LE(firstEntry + 28);
+  const secondEntry = firstEntry + 46 + firstNameSize;
+  const secondNameSize = archive.readUInt16LE(secondEntry + 28);
+  expect(archive.toString('utf8', firstEntry + 46, secondEntry)).toBe('sample.png');
+  expect(archive.toString('utf8', secondEntry + 46, secondEntry + 46 + secondNameSize)).toBe('SAMPLE-2.png');
+});
+
+test('step search, toggling, and removal update the saved draft and preview choices', async ({ page }) => {
+  await page.locator('#blank-recipe').click();
+  await page.locator('#add-step').click();
+  await page.getByRole('searchbox', { name: 'Search steps' }).fill('rotate');
+  await page.locator('#operations').getByRole('button', { name: /Rotate/ }).click();
+  await page.getByLabel('Clockwise rotation').selectOption('270');
+  await expect(page.locator('#preview-view option')).toHaveText(['Final result', 'Original input', '1 · Rotate']);
+  await page.getByRole('button', { name: 'Enable Rotate' }).click();
+  await expect(page.locator('#preview-view option')).toHaveText(['Final result', 'Original input']);
+
+  await page.reload();
+  await expect(page.getByRole('button', { name: 'Enable Rotate' })).toHaveAttribute('aria-pressed', 'false');
+  await page.getByRole('button', { name: 'Rotate', exact: true }).click();
+  await expect(page.getByLabel('Clockwise rotation')).toHaveValue('270');
+  await page.getByRole('button', { name: 'Remove Rotate' }).click();
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(page.locator('#steps > li')).toHaveCount(1);
+  await page.getByRole('button', { name: 'Remove Rotate' }).click();
+  await page.locator('#confirm-removal').click();
+  await expect(page.locator('#steps > li')).toHaveCount(0);
+  await page.reload();
+  await expect(page.locator('#steps > li')).toHaveCount(0);
+});
