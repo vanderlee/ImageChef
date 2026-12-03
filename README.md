@@ -8,7 +8,9 @@ From this directory, run `python -m http.server 8000 --bind 127.0.0.1 --director
 
 Choose a premade recipe or add operations to a blank recipe, then drop in your images. Use the preview selector to inspect the original, an enabled step, or the final result. If you add Extract Parts, draw and save selections for each image you want to include. Use Export images to download the full recipe results.
 
-Save recipe downloads version 2 JSON with the step order, settings, and export format. ImageChef automatically expands the combined operations when importing a version 1 recipe or restoring a version 1 browser draft. Image files and selections stay with the current session.
+Export recipe downloads version 2 JSON with the step order, settings, and export format. The save icon beside the recipe name stores the recipe in the browser's recipe library. ImageChef automatically expands the combined operations when importing a version 1 recipe or restoring a version 1 browser draft. Image files and selections stay with the current session.
+
+Saved and imported recipes stay in the recipe list across refreshes in the same browser profile and site. To move a recipe to another device, import its downloaded JSON there.
 
 The app limits working canvases to 16,384 pixels per side and 16,777,216 pixels total. A file or part that exceeds those limits is reported individually. ZIP files use stored entries because JPEG, PNG, and WebP are already compressed.
 

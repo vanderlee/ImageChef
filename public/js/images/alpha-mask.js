@@ -1,4 +1,4 @@
-import { canvas, context, readPixels } from './canvas.js';
+import { canvas, context, fitsCanvas, readPixels } from './canvas.js';
 
 // Sliding extrema along a row or column. Each sample enters and leaves the deque once.
 function scanLine(source, start, stride, length, radius, grow, deque, line) {
@@ -122,12 +122,15 @@ export function morphAlpha(image, { mode, radius, shape }) {
 }
 
 export function spreadAlpha(image, radius) {
-  const { width, height } = image;
-  const surface = canvas(width + 2 * radius, height + 2 * radius);
+  const width = image.width + 2 * radius;
+  const height = image.height + 2 * radius;
+  const source = alphaChannel(readPixels(image).data, image.width, image.height, radius);
+  const mask = morphMask(source, width, height, radius, true, 'round');
+  // Keep the off-canvas halo available to the blur even when it cannot fit on a canvas.
+  if (!fitsCanvas(width, height)) return { width, height, alpha: mask };
+  const surface = canvas(width, height);
   const drawing = context(surface);
-  const pixels = drawing.createImageData(surface.width, surface.height);
-  const source = alphaChannel(readPixels(image).data, width, height, radius);
-  const mask = morphMask(source, surface.width, surface.height, radius, true, 'round');
+  const pixels = drawing.createImageData(width, height);
   for (let index = 0; index < mask.length; index++) pixels.data[index * 4 + 3] = mask[index];
   drawing.putImageData(pixels, 0, 0);
   return surface;

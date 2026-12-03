@@ -1,4 +1,4 @@
-import { shapePath } from '../images/images.js';
+import { polygonHasArea, shapePath } from '../images/images.js';
 
 const byId = (id) => document.getElementById(id);
 const dialog = byId('extract-dialog');
@@ -77,17 +77,18 @@ function validShape(shape) {
     const [start, end] = shape.points;
     return Math.abs(end.x - start.x) >= 1 && Math.abs(end.y - start.y) >= 1;
   }
-  return shape.points.length >= 3;
+  return polygonHasArea(shape.points, surface.width, surface.height);
 }
 
 function intersectsImage(shape) {
+  if (shape.tool !== 'rectangle') return validShape(shape);
   return shape.points.some(point => point.x > 0) && shape.points.some(point => point.y > 0)
     && shape.points.some(point => point.x < surface.width) && shape.points.some(point => point.y < surface.height);
 }
 
 function update() {
   drawShapes();
-  byId('finish-polygon').disabled = session.draft?.tool !== 'polygon' || session.draft.points.length < 3;
+  byId('finish-polygon').disabled = session.draft?.tool !== 'polygon' || !validShape(session.draft);
   byId('undo-shape').disabled = !session.draft && !session.history.length;
   const saveAllowed = session.shapes.length > 0 && session.shapes.every(intersectsImage);
   byId('save-shapes').disabled = !saveAllowed;
@@ -96,7 +97,7 @@ function update() {
   list.replaceChildren();
   for (const [index, shape] of session.shapes.entries()) {
     const button = document.createElement('button');
-    button.textContent = 'Remove part ' + (index + 1) + (intersectsImage(shape) ? '' : ' (outside image)');
+    button.textContent = 'Remove part ' + (index + 1) + (intersectsImage(shape) ? '' : ' (no area inside image)');
     button.onclick = () => changeShapes(session.shapes.filter((_, partIndex) => partIndex !== index));
     list.append(button);
   }
@@ -202,6 +203,7 @@ byId('skip-image').onclick = () => save({ skipped: true });
 byId('close-extract').onclick = () => dialog.close();
 dialog.addEventListener('close', () => {
   if (dialog.open) return;
+  session?.image.close();
   session = null;
   surface.width = 1;
   surface.height = 1;

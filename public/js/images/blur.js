@@ -42,13 +42,13 @@ export function blurPixels(source, target, sigma, left, top) {
 
   const intermediate = new Float32Array(width * (lastRow - firstRow));
   const alpha = new Uint16Array(width * height);
-  for (const channel of [3, 0, 1, 2]) {
+  for (const channel of source.alpha ? [3] : [3, 0, 1, 2]) {
     for (let row = firstRow; row < lastRow; row++) {
       line.fill(0);
       for (let column = firstColumn; column < lastColumn; column++) {
-        const index = ((row - top) * source.width + column - left) * 4;
-        const coverage = source.data[index + 3];
-        line[column + padding] = channel === 3 ? coverage : source.data[index + channel] * coverage / 255;
+        const pixel = (row - top) * source.width + column - left;
+        const coverage = source.alpha?.[pixel] ?? source.data[pixel * 4 + 3];
+        line[column + padding] = channel === 3 ? coverage : source.data[pixel * 4 + channel] * coverage / 255;
       }
       const horizontal = blurLine(line, scratch, width + 2 * padding, radii);
       intermediate.set(horizontal.subarray(padding, padding + width), (row - firstRow) * width);

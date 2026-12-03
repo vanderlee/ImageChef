@@ -15,7 +15,6 @@ export async function encodeWebP(image, settings) {
   }
   if (settings.webpMode && settings.webpMode !== 'browser') {
     options.method = settings.webpEffort;
-    options.exact = Number(settings.webpExact);
   }
   if (settings.webpMode === 'lossy') {
     options.alpha_quality = settings.webpAlphaQuality;

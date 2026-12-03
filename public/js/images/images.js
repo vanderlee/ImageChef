@@ -6,8 +6,10 @@ import { morphAlpha } from './alpha-mask.js';
 
 export { canvas };
 
-export async function decode(file) {
-  const bitmap = typeof createImageBitmap === 'function' ? await createImageBitmap(file).catch(() => null) : null;
+export async function decode(file, recoverBitmap) {
+  const nativeBitmap = typeof createImageBitmap === 'function'
+    ? await createImageBitmap(file).catch(() => null) : null;
+  const bitmap = nativeBitmap ?? await recoverBitmap?.(file);
   if (bitmap) {
     try {
       const result = canvas(bitmap.width, bitmap.height);
@@ -17,6 +19,11 @@ export async function decode(file) {
       bitmap.close();
     }
   }
+  return decodeWithImageElement(file);
+}
+
+export async function decodeWithImageElement(file) {
+  if (typeof Image === 'undefined') throw new Error('This image could not be decoded.');
   const url = URL.createObjectURL(file);
   const image = new Image();
   try {
@@ -142,7 +149,42 @@ export function shapePath(drawing, shape) {
   drawing.closePath();
 }
 
+export function polygonHasArea(points, width, height) {
+  // Clip against the image edges before testing for collinearity. A bounding box
+  // alone can overlap the image even when the entire polygon misses a corner.
+  for (const [axis, edge, direction] of [['x', 0, 1], ['x', width, -1], ['y', 0, 1], ['y', height, -1]]) {
+    if (points.length < 3) return false;
+    const clipped = [];
+    let previous = points.at(-1);
+    for (const point of points) {
+      const inside = (point[axis] - edge) * direction >= 0;
+      const previousInside = (previous[axis] - edge) * direction >= 0;
+      if (inside !== previousInside) {
+        const ratio = (edge - previous[axis]) / (point[axis] - previous[axis]);
+        clipped.push({
+          x: previous.x + ratio * (point.x - previous.x),
+          y: previous.y + ratio * (point.y - previous.y),
+          [axis]: edge,
+        });
+      }
+      if (inside) clipped.push(point);
+      previous = point;
+    }
+    points = clipped;
+  }
+  if (points.length < 3) return false;
+  const [origin] = points;
+  const end = points.find(point => point.x !== origin.x || point.y !== origin.y);
+  if (!end) return false;
+  const dx = end.x - origin.x;
+  const dy = end.y - origin.y;
+  return points.some(point => Math.abs(dx * (point.y - origin.y) - dy * (point.x - origin.x)) > 1e-8);
+}
+
 function extract(image, shape) {
+  if (shape.tool !== 'rectangle' && !polygonHasArea(shape.points, image.width, image.height)) {
+    throw new Error('The selection has no area inside the image.');
+  }
   const bounds = shape.points.reduce((range, point) => ({
     left: Math.min(range.left, point.x), top: Math.min(range.top, point.y),
     right: Math.max(range.right, point.x), bottom: Math.max(range.bottom, point.y),
@@ -335,12 +377,18 @@ const transforms = {
   },
   pad(image, settings) {
     const fixed = settings.mode === 'fixed';
-    const width = fixed ? settings.width : image.width + settings.left + settings.right;
-    const height = fixed ? settings.height : image.height + settings.top + settings.bottom;
+    const marginPixels = (margin, dimension) => settings.units === 'percentage'
+      ? Math.round(margin * dimension / 100)
+      : margin;
+    const leftMargin = marginPixels(settings.left, image.width);
+    const topMargin = marginPixels(settings.top, image.height);
+    const width = fixed ? settings.width : image.width + leftMargin + marginPixels(settings.right, image.width);
+    const height = fixed ? settings.height : image.height + topMargin + marginPixels(settings.bottom, image.height);
+
     if (width < image.width || height < image.height) throw new Error('Image is too large for the fixed canvas.');
     const result = canvas(width, height);
-    const left = fixed ? Math.floor((width - image.width) / 2) : settings.left;
-    const top = fixed ? Math.floor((height - image.height) / 2) : settings.top;
+    const left = fixed ? Math.floor((width - image.width) / 2) : leftMargin;
+    const top = fixed ? Math.floor((height - image.height) / 2) : topMargin;
     context(result).drawImage(image, left, top);
     return result;
   },
@@ -464,7 +512,9 @@ export function exportSurface(image, settings) {
 export async function encode(image, settings) {
   const mime = 'image/' + settings.format;
   const surface = exportSurface(image, settings);
-  const nativeEncode = quality => new Promise(resolve => surface.toBlob(resolve, mime, quality / 100));
+  const nativeEncode = quality => typeof surface.convertToBlob === 'function'
+    ? surface.convertToBlob({ type: mime, quality: quality / 100 })
+    : new Promise(resolve => surface.toBlob(resolve, mime, quality / 100));
   const advancedWebP = settings.format === 'webp' && settings.webpMode && settings.webpMode !== 'browser';
   const blob = advancedWebP ? null : await nativeEncode(settings.format === 'jpeg' && settings.jpegGoal === 'size' ? 100 : settings.quality);
   if (blob?.type !== mime && settings.format === 'webp') {

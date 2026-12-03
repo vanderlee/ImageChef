@@ -104,6 +104,11 @@
   .presets { display: grid; gap: 2px; padding: 5px 8px; }
   #saved-recipes:empty { display: none; }
   #saved-recipes:not(:empty) { border-bottom: 1px solid var(--border); }
+  .saved-recipe-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+  }
   .preset {
     text-align: left;
     min-height: 32px;
@@ -137,6 +142,9 @@
   .operation small { display: block; margin-top: 3px; }
   .operation-icon { display: grid; place-items: center; height: 26px; border-radius: 6px; background: light-dark(#e1dfe7, #34313d); }
   .recipe-name { display: grid; gap: 5px; padding: 13px 13px 0; }
+  .recipe-name-controls { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 5px; }
+  #save-recipe { display: grid; place-items: center; padding-inline: 8px; }
+  #save-recipe svg { width: 18px; height: 18px; }
   .recipe-name label, .field { color: var(--muted); font-size: .875rem; }
   #recipe-description { resize: vertical; }
   .steps-heading { margin: 12px 13px 8px; font-weight: normal; }
@@ -152,8 +160,19 @@
   }
   .step-title { padding: 7px 9px; display: flex; align-items: center; gap: 7px; }
   .step-name { min-width: 0; overflow-wrap: anywhere; font-size: .875rem; }
+  button.step-name {
+    flex: 1;
+    min-height: 30px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    text-align: start;
+    font-weight: 700;
+  }
+  button.step-name::before { content: "▸" / ""; display: inline-block; margin-inline-end: 5px; }
+  button.step-name[aria-expanded="true"]::before { transform: rotate(90deg); }
   .step-controls { display: flex; flex: none; gap: 4px; margin-inline-start: auto; }
-  .step-controls .step-icon {
+  .step-controls .step-icon, .saved-recipe-row .step-icon {
     display: grid;
     place-items: center;
     width: 30px;
@@ -233,9 +252,16 @@
   }
 
   .checker {
-    background-color: #242427;
-    background-image: conic-gradient(#313135 25%, #242427 0 50%, #313135 0 75%, #313135 0);
-    background-size: 20px 20px;
+    --checker-base: light-dark(#fff, #242427);
+    --checker-alt: light-dark(#ccc, #38383d);
+    background-color: var(--checker-base);
+    background-image: conic-gradient(
+      var(--checker-alt) 25%,
+      var(--checker-base) 0 50%,
+      var(--checker-alt) 0 75%,
+      var(--checker-base) 0
+    );
+    background-size: 16px 16px;
   }
   .comparison {
     --split: 50%;

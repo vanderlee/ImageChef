@@ -1,14 +1,21 @@
 import { blurPixels } from './blur.js';
 
+export function fitsCanvas(width, height) {
+  return width >= 1 && height >= 1 && width <= 16384 && height <= 16384 && width * height <= 16777216;
+}
+
 export function validateCanvasSize(width, height) {
   // A predictable working limit keeps failed files from exhausting the tab.
-  if (width < 1 || height < 1 || width > 16384 || height > 16384 || width * height > 16777216) {
+  if (!fitsCanvas(width, height)) {
     throw new Error('Image dimensions exceed the working canvas limit.');
   }
 }
 
 export function canvas(width, height) {
   validateCanvasSize(width, height);
+  if (typeof document === 'undefined' && typeof OffscreenCanvas === 'function') {
+    return new OffscreenCanvas(width, height);
+  }
   const surface = document.createElement('canvas');
   surface.width = width;
   surface.height = height;
@@ -22,9 +29,9 @@ export function context(image) {
 export function renderBlur(image, width, height, radius, left = 0, top = 0) {
   const result = canvas(width, height);
   const drawing = context(result);
-  if (radius && !('filter' in drawing)) {
+  if (image.alpha || (radius && !('filter' in drawing))) {
     const pixels = drawing.createImageData(width, height);
-    blurPixels(readPixels(image), pixels, radius, left, top);
+    blurPixels(image.alpha ? image : readPixels(image), pixels, radius, left, top);
     drawing.putImageData(pixels, 0, 0);
   } else {
     if (radius) drawing.filter = 'blur(' + radius + 'px)';

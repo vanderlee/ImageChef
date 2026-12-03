@@ -94,10 +94,11 @@ export const operations = {
     name: 'Pad Canvas', icon: '⊞', description: 'Add transparent space',
     fields: {
       mode: choice('Mode', 'margins', ['margins', 'fixed']),
-      top: number('Top (px)', 16, 0, 8192),
-      right: number('Right (px)', 16, 0, 8192),
-      bottom: number('Bottom (px)', 16, 0, 8192),
-      left: number('Left (px)', 16, 0, 8192),
+      units: { ...choice('Margin unit', 'pixels', ['pixels', 'percentage']), optional: true },
+      top: number('Top', 16, 0, 8192),
+      right: number('Right', 16, 0, 8192),
+      bottom: number('Bottom', 16, 0, 8192),
+      left: number('Left', 16, 0, 8192),
       width: number('Canvas width', 1024, 1, 16384),
       height: number('Canvas height', 1024, 1, 16384),
     },
@@ -209,7 +210,6 @@ export const exportFields = {
   webpNearLossless: { ...number('Near-lossless fidelity (%)', 60, 0, 99), optional: true },
   webpEffort: { ...number('Encoding effort', 4, 0, 6), optional: true },
   webpAlphaQuality: { ...number('Alpha quality (%)', 100, 0, 100), optional: true },
-  webpExact: { ...flag('Preserve RGB under transparent pixels'), optional: true },
   webpAlphaCompression: { ...choice('Alpha compression', 'lossless', ['lossless', 'none']), optional: true },
   webpAlphaFilter: { ...choice('Alpha filtering', 'fast', ['none', 'fast', 'best']), optional: true },
   webpFilterStrength: { ...number('Deblocking strength', 60, 0, 100), optional: true },
@@ -235,8 +235,7 @@ export function exportFieldVisible(key, settings) {
     case 'webpPsnr': return webpLossy && webpGoal === 'psnr';
     case 'webpPasses': return webpTarget;
     case 'webpNearLossless': return format === 'webp' && webpMode === 'nearLossless';
-    case 'webpEffort':
-    case 'webpExact': return format === 'webp' && webpMode !== 'browser';
+    case 'webpEffort': return format === 'webp' && webpMode !== 'browser';
     case 'webpFilterStrength':
     case 'webpFilterSharpness': return webpLossy && !settings.webpAutoFilter;
     case 'webpAlphaFilter': return webpLossy && settings.webpAlphaCompression === 'lossless';
@@ -280,6 +279,22 @@ export const presets = [
     steps: [{ type: 'paperToTransparency', settings: { mode: 'matte', matte: '#000000' } }], format: 'png' },
   { name: 'Contour border', description: 'Add a black outline around visible pixels and save as WebP.',
     icon: operations.contour.icon, steps: [{ type: 'contour' }], format: 'webp', quality: 92 },
+  {
+    name: 'Boardgame contours',
+    description: 'Add a black outline around visible pixels and save as WebP.',
+    icon: operations.contour.icon,
+    steps: [
+      { type: 'clearAlpha', settings: { threshold: 5 } },
+      { type: 'featherAlpha', settings: { radius: 10 } },
+      { type: 'contour', settings: { thickness: 1, color: '#000000', placement: 'outside' } },
+      { type: 'featherAlpha', settings: { radius: 1 } },
+      { type: 'contour', settings: { thickness: 2, color: '#ffffff', placement: 'outside' } },
+      { type: 'featherAlpha', settings: { radius: 1 } },
+      { type: 'trim', settings: { mode: 'transparency', color: '#ffffff' } },
+    ],
+    format: 'webp',
+    quality: 92,
+  },
   { name: 'Extract parts', description: 'Crop each selected region, trim transparent edges, and save each part as WebP.',
     icon: operations.extract.icon, steps: extractionSteps, format: 'webp' },
 ];
@@ -368,7 +383,12 @@ export function parseRecipe(source) {
       ? migrateStep(step.type, settings, step.enabled)
       : [makeStep(step.type, settings, step.enabled)];
   });
-  return { name: data.name, description, steps, export: validateFields(data.export, exportFields, 'Export') };
+  // Accept the retired Canvas-incompatible option in recipes and browser drafts.
+  const { webpExact, ...settings } = validateFields(data.export, {
+    ...exportFields,
+    webpExact: { ...flag('Preserve RGB under transparent pixels'), optional: true },
+  }, 'Export');
+  return { name: data.name, description, steps, export: settings };
 }
 
 function migrateResizeSettings(values, fields, label) {

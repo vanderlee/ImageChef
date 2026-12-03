@@ -95,17 +95,70 @@ function image(rows) {
   };
 }
 
+test('Clipped shadow spread works when the padded mask exceeds the canvas limit', async () => {
+  const row = Array(16384).fill(transparent);
+  row[0] = white;
+  const result = await runRecipe(image([row]), [
+    makeStep('dropShadow', { spread: 1, blur: 0, offsetX: 2, offsetY: 0, expand: false }),
+  ], new Map());
+  assert.deepEqual(result.issues, []);
+  const output = result.outputs[0].image;
+  assert.deepEqual([output.width, output.height], [16384, 1]);
+  assert.deepEqual(Array.from(output.pixels.filter((_, index) => index % 4 === 3).slice(0, 5)),
+    [0, 255, 255, 255, 0]);
+});
+
+test('Saved polygons with zero area or no overlap are reported per part', async () => {
+  const source = image(Array.from({ length: 10 }, () => Array(10).fill(white)));
+  const step = makeStep('extract');
+  const polygon = coordinates => ({ tool: 'polygon', points: coordinates.map(([x, y]) => ({ x, y })) });
+  const shapes = [
+    polygon([[2, 2], [5, 5], [8, 8]]),
+    polygon([[8, 15], [15, 8], [15, 15]]),
+    polygon([[2, 2], [8, 2], [2, 8]]),
+  ];
+  const selections = new Map([[step.id, { shapes, key: extractionKey([step], step.id) }]]);
+  const { outputs, issues } = await runRecipe(source, [step], selections);
+  assert.deepEqual(outputs.map(output => output.part), [3]);
+  assert.deepEqual(issues.map(issue => issue.part), [1, 2]);
+  assert.ok(issues.every(issue => issue.message === 'The selection has no area inside the image.'));
+});
+
+test('Old WebP recipes load without retaining the retired hidden RGB option', () => {
+  const recipe = makeRecipe();
+  assert.equal(Object.hasOwn(recipe.export, 'webpExact'), false);
+  recipe.export = { ...recipe.export, format: 'webp', webpMode: 'lossless', webpExact: true };
+  for (const version of [1, 2]) {
+    const source = JSON.parse(serializeRecipe(recipe));
+    source.version = version;
+    source.export.webpExact = true;
+    const restored = parseRecipe(JSON.stringify(source));
+    assert.equal(restored.export.webpMode, 'lossless');
+    assert.equal(Object.hasOwn(restored.export, 'webpExact'), false);
+    assert.equal(Object.hasOwn(JSON.parse(serializeRecipe(restored)).export, 'webpExact'), false);
+  }
+});
+
 globalThis.document = {
   createElement: () => {
     const canvas = {};
     canvas.getContext = () => ({
+      save() {},
+      translate() {},
+      beginPath() {},
+      moveTo() {},
+      lineTo() {},
+      closePath() {},
+      clip() {},
+      restore() {},
+      fillRect() {},
       drawImage(source, left, top, width, height) {
         canvas.crop = { source, left, top, width, height };
       },
       putImageData(pixels) {
         canvas.pixels = pixels.data;
       },
-      createImageData: (width, height) => ({ data: new Uint8ClampedArray(width * height * 4) }),
+      createImageData: (width, height) => ({ width, height, data: new Uint8ClampedArray(width * height * 4) }),
     });
     return canvas;
   },
@@ -115,6 +168,26 @@ async function trim(input, settings) {
   const { outputs, issues } = await runRecipe(input, [makeStep('trim', settings)], new Map());
   return { output: outputs[0]?.image, messages: issues.map(issue => issue.message) };
 }
+
+test('Pad rounds percentage margins against the input width and height', async () => {
+  const input = { width: 120, height: 35 };
+  const recipe = makeRecipe();
+  recipe.steps = [makeStep('pad', { units: 'percentage', top: 10, right: 20, bottom: 30, left: 5 })];
+  const saved = JSON.parse(serializeRecipe(recipe));
+  const { outputs, issues } = await runRecipe(input, parseRecipe(JSON.stringify(saved)).steps, new Map());
+  assert.deepEqual(issues, []);
+  const padded = outputs[0].image;
+  assert.deepEqual([padded.width, padded.height, padded.crop.left, padded.crop.top], [150, 50, 6, 4]);
+
+  delete saved.steps[0].settings.units;
+  for (const version of [1, 2]) {
+    saved.version = version;
+    const legacy = await runRecipe(input, parseRecipe(JSON.stringify(saved)).steps, new Map());
+    assert.deepEqual(legacy.issues, []);
+    const padded = legacy.outputs[0].image;
+    assert.deepEqual([padded.width, padded.height, padded.crop.left, padded.crop.top], [145, 75, 5, 10]);
+  }
+});
 
 test('Watermark fits the chosen position and keeps its image out of recipe JSON', async () => {
   const recipe = makeRecipe();

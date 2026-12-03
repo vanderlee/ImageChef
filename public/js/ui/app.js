@@ -1,5 +1,7 @@
 import { operations, presets, defaultPreset, exportFields, exportFieldVisible, makeStep, makeRecipe, parseRecipe, serializeRecipe, nextId } from '../recipes/recipes.js';
-import { canvas, decode, isAnimated, exportSurface, encode, extractionKey, selectionStatus, runRecipe } from '../images/images.js';
+import { deleteSavedRecipe, openRecipeLibrary, readSavedRecipes, writeSavedRecipe } from '../recipes/library.js';
+import { canvas, isAnimated, extractionKey, selectionStatus } from '../images/images.js';
+import { processImage, releaseImages } from '../images/pipeline.js';
 import { openSelectionEditor } from './selection-editor.js';
 import { download, makeZip, outputName, safeName } from '../export/downloads.js';
 
@@ -10,17 +12,22 @@ let autoDownload = true;
 let recipe = restoreRecipe();
 let previousRecipe;
 const savedRecipes = new Map();
+const recipeLibrary = openRecipeLibrary();
+const trashIcon = '<path d="M3 6h18M9 6V3h6v3m4 0-1 15H6L5 6m5 4v7m4-7v7"/>';
 const inputs = [];
 let selectedInput;
 let previewStage = 'final';
 let selectedPart = 0;
 let actualSize = false;
+let soloPreviewSide;
 let previewController;
 let previewTimer;
+let displayedPreview;
 let exportController;
 let pendingExport;
 const autoExportQueue = [];
 const watermarkLoads = new WeakMap();
+let expandedSteps = new WeakSet();
 let noticeTimer;
 let openingEditor = false;
 
@@ -103,17 +110,36 @@ function replaceRecipe(next) {
   }
   previousRecipe = recipe;
   recipe = next;
+  expandedSteps = new WeakSet();
   previewStage = 'final';
   selectedPart = 0;
   renderRecipe();
   recipeChanged();
 }
 
-function rememberRecipe(draft) {
-  const name = draft.name.trim() || 'Untitled recipe';
-  savedRecipes.set(name, { source: serializeRecipe(draft), description: draft.description });
+async function restoreSavedRecipes() {
+  try {
+    const entries = await readSavedRecipes(await recipeLibrary);
+    for (const entry of entries) {
+      if (!savedRecipes.has(entry.name)) savedRecipes.set(entry.name, entry);
+    }
 
-  renderRecipeLibrary();
+    renderRecipeLibrary();
+  } catch {
+    notify('Could not load saved recipes from browser storage.');
+  }
+}
+
+async function rememberRecipe(draft) {
+  const name = draft.name.trim() || 'Untitled recipe';
+  const entry = { name, source: serializeRecipe(draft), description: draft.description };
+
+  try {
+    await writeSavedRecipe(await recipeLibrary, entry);
+  } finally {
+    savedRecipes.set(name, entry);
+    renderRecipeLibrary();
+  }
 }
 
 function loadLibraryRecipe(next) {
@@ -125,6 +151,21 @@ function loadLibraryRecipe(next) {
     search.focus();
     renderRecipeLibrary();
   }
+}
+
+function confirmRecipeDeletion(name) {
+  confirmRemoval('Delete recipe?', `Delete “${name}” from this browser?`, 'Delete', async () => {
+    try {
+      await deleteSavedRecipe(await recipeLibrary, name);
+    } catch {
+      notify('Could not delete the recipe from browser storage.');
+      return;
+    }
+
+    savedRecipes.delete(name);
+    if (document.activeElement?.closest('.saved-recipe-row')) byId('recipe-search').focus();
+    renderRecipeLibrary();
+  });
 }
 
 function renderRecipeLibrary() {
@@ -142,7 +183,12 @@ function renderRecipeLibrary() {
 
     const control = button(label, () => loadLibraryRecipe(parseRecipe(source)), 'preset saved-recipe');
     control.title = description;
-    results.push({ score, control, list: query ? presetList : savedList });
+    const remove = stepIconButton('Delete ' + label, trashIcon, () => confirmRecipeDeletion(label));
+    remove.setAttribute('aria-haspopup', 'dialog');
+
+    const row = element('div', 'saved-recipe-row');
+    row.append(control, remove);
+    results.push({ score, control: row, list: query ? presetList : savedList });
   }
 
   for (const preset of presets) {
@@ -161,7 +207,7 @@ function renderRecipeLibrary() {
   results.sort((first, second) => first.score - second.score);
   for (const { control, list } of results) list.append(control);
 
-  const topMatch = savedList.firstElementChild ?? presetList.firstElementChild;
+  const topMatch = query ? presetList.querySelector('.preset') : savedList.firstElementChild ?? presetList.firstElementChild;
   if (query) topMatch?.setAttribute('aria-current', 'true');
   byId('recipe-search-empty').hidden = Boolean(topMatch);
 }
@@ -191,6 +237,7 @@ function renderLibrary() {
     const control = button('', () => {
       const step = makeStep(type);
       recipe.steps.push(step);
+      expandedSteps.add(step);
       byId('add-step-dialog').close();
       renderRecipe();
       recipeChanged();
@@ -316,9 +363,9 @@ function renderWatermarkImage(step) {
     try {
       if (files.length !== 1) throw new Error('Choose one watermark image.');
       const [file] = files;
-      const image = await decode(file);
+      await processImage({ kind: 'validate', file });
       if (watermarkLoads.get(step) !== request || !recipe.steps.includes(step)) return;
-      step.watermark = { image, name: file.name, revision: nextId() };
+      step.watermark = { file, name: file.name, revision: nextId() };
       status.textContent = file.name;
       remove.hidden = false;
       if (!controls.isConnected) renderRecipe();
@@ -540,7 +587,7 @@ function renderRecipe() {
       placeholder.remove();
       moveStep(id, index);
     });
-    heading.append(handle, element('strong', 'step-name', operation.name));
+    heading.append(handle);
 
     const actions = element('div', 'step-controls');
     const toggleKnob = step.enabled ? 16 : 8;
@@ -554,8 +601,7 @@ function renderRecipe() {
     toggle.dataset.action = 'toggle';
     toggle.setAttribute('aria-pressed', String(step.enabled));
     toggle.title = (step.enabled ? 'Disable ' : 'Enable ') + operation.name;
-    const remove = stepIconButton('Remove ' + operation.name,
-      '<path d="M3 6h18M9 6V3h6v3m4 0-1 15H6L5 6m5 4v7m4-7v7"/>',
+    const remove = stepIconButton('Remove ' + operation.name, trashIcon,
       () => confirmStepRemoval(step));
     remove.setAttribute('aria-haspopup', 'dialog');
     const preview = stepIconButton('Preview ' + operation.name,
@@ -565,12 +611,12 @@ function renderRecipe() {
     preview.dataset.previewStep = step.id;
     actions.append(toggle, remove, preview);
     heading.append(actions);
-    item.append(heading);
+    const body = element('div');
 
     if (step.enabled && step.type === 'extract') {
       const selectionActions = element('div', 'step-buttons');
       selectionActions.append(button('Draw selections', () => startExtraction(selectedInput), 'draw-selections', !selectedInput));
-      item.append(selectionActions);
+      body.append(selectionActions);
     }
     if (Object.keys(operation.fields).length) {
       const settings = element('div', 'fields');
@@ -617,19 +663,49 @@ function renderRecipe() {
         settings.replaceChildren(fields);
       };
       drawSettings();
-      item.append(settings);
+      body.append(settings);
     }
+
+    if (body.childElementCount) {
+      const title = button(operation.name, () => {
+        body.hidden = !body.hidden;
+        if (body.hidden) expandedSteps.delete(step);
+        else expandedSteps.add(step);
+        title.setAttribute('aria-expanded', String(!body.hidden));
+      }, 'step-name');
+      body.id = 'step-body-' + index;
+      body.hidden = !expandedSteps.has(step);
+      title.setAttribute('aria-controls', body.id);
+      title.setAttribute('aria-expanded', String(!body.hidden));
+      actions.before(title);
+      item.append(heading, body);
+    } else {
+      actions.before(element('strong', 'step-name', operation.name));
+      item.append(heading);
+    }
+
     list.append(item);
   }
   renderExportSettings();
   updatePreviewOptions();
 }
 
-function confirmStepRemoval(step) {
-  const dialog = byId('remove-step-dialog');
-  byId('remove-step-message').textContent = 'Remove the ' + operations[step.type].name + ' step from this recipe?';
-  byId('confirm-remove-step').onclick = () => {
+function confirmRemoval(title, message, actionLabel, action) {
+  const dialog = byId('removal-dialog');
+  const confirmButton = byId('confirm-removal');
+  byId('removal-title').textContent = title;
+  byId('removal-message').textContent = message;
+  confirmButton.textContent = actionLabel;
+  confirmButton.onclick = () => {
     dialog.close();
+    action();
+  };
+  dialog.showModal();
+}
+
+function confirmStepRemoval(step) {
+  const message = 'Remove the ' + operations[step.type].name + ' step from this recipe?';
+  confirmRemoval('Remove step?', message, 'Remove', () => {
     const index = recipe.steps.indexOf(step);
     if (index === -1) return;
 
@@ -640,8 +716,7 @@ function confirmStepRemoval(step) {
 
     (byId('steps').children[Math.min(index, recipe.steps.length - 1)]?.querySelector('button:not(:disabled)')
       ?? byId('add-step'))?.focus();
-  };
-  dialog.showModal();
+  });
 }
 
 function renderExportSettings() {
@@ -688,6 +763,7 @@ function updatePreviewOptions() {
 function setPreview(stage) {
   previewStage = stage;
   selectedPart = 0;
+  soloPreviewSide = undefined;
   byId('preview-view').value = stage;
   updateStepPreviewButtons();
   schedulePreview();
@@ -761,6 +837,7 @@ function chooseInput(input) {
   selectedInput = input;
   selectedPart = 0;
   actualSize = false;
+  soloPreviewSide = undefined;
   renderInputs();
   schedulePreview();
 }
@@ -786,6 +863,8 @@ async function addFiles(files) {
 }
 
 function resetStage() {
+  releaseImages(displayedPreview);
+  displayedPreview = undefined;
   const stage = byId('preview-stage');
   stage.replaceChildren();
   byId('preview-details').replaceChildren();
@@ -825,6 +904,7 @@ function previewThumbnail(image, maxWidth, maxHeight) {
   const width = Math.max(1, Math.round(image.width * scale));
   const height = Math.max(1, Math.round(image.height * scale));
   const thumbnail = canvas(width, height);
+  thumbnail.classList.add('checker');
   thumbnail.getContext('2d').drawImage(image, 0, 0, width, height);
   return thumbnail;
 }
@@ -833,7 +913,6 @@ function comparisonLabel(label, className, image, select) {
   const card = button('', select, 'comparison-label ' + className);
   card.setAttribute('aria-label', 'View full ' + label.toLowerCase() + ' image');
   const thumbnail = previewThumbnail(image, 168, 112);
-  thumbnail.classList.add('checker');
   thumbnail.setAttribute('aria-hidden', 'true');
   card.append(element('span', '', label), thumbnail);
   return card;
@@ -850,8 +929,10 @@ function showPreviewCanvas(original, item, stageName, compare) {
   };
   setFrameSize(compare ? null : item.image);
 
-  const addImage = (image, label, side) => {
+  const addImage = (bitmap, label, side) => {
     const layer = element('div', 'comparison-layer ' + side);
+    const image = canvas(bitmap.width, bitmap.height);
+    image.getContext('2d').drawImage(bitmap, 0, 0);
     image.classList.add('checker');
     image.setAttribute('role', 'img');
     image.setAttribute('aria-label', label);
@@ -891,23 +972,33 @@ function showPreviewCanvas(original, item, stageName, compare) {
     const soloControls = element('div', 'comparison-controls');
     const soloLabel = element('span', '');
     const back = button('Back to split view', () => {
+      soloPreviewSide = undefined;
       delete frame.dataset.solo;
       setFrameSize();
       activeThumbnail.focus({ preventScroll: true });
     });
     soloControls.append(soloLabel, back);
     const showFull = (side, label, image, control) => {
+      soloPreviewSide = side;
       activeThumbnail = control;
       soloLabel.textContent = label;
       frame.dataset.solo = side;
       setFrameSize(image);
+    };
+    const selectFull = (side, label, image, event) => {
+      showFull(side, label, image, event.currentTarget);
       stage.scrollTo(0, 0);
       back.focus({ preventScroll: true });
     };
     const originalThumbnail = comparisonLabel('Original', 'original-label', original,
-      (event) => showFull('original', 'Original', original, event.currentTarget));
+      (event) => selectFull('original', 'Original', original, event));
     const processedThumbnail = comparisonLabel('Processed', 'processed-label', item.image,
-      (event) => showFull('processed', 'Processed', item.image, event.currentTarget));
+      (event) => selectFull('processed', 'Processed', item.image, event));
+    if (soloPreviewSide === 'original') {
+      showFull('original', 'Original', original, originalThumbnail);
+    } else if (soloPreviewSide === 'processed') {
+      showFull('processed', 'Processed', item.image, processedThumbnail);
+    }
     frame.addEventListener('keydown', (event) => {
       if (event.key !== 'Escape' || !frame.dataset.solo) return;
       event.stopPropagation();
@@ -920,8 +1011,9 @@ function showPreviewCanvas(original, item, stageName, compare) {
   return frame;
 }
 
-function renderPreview(result, input, view, exportSettings, original) {
+function renderPreview(result, input, view, exportSettings) {
   const stage = resetStage();
+  displayedPreview = result;
   stage.setAttribute('aria-busy', 'false');
   const details = byId('preview-details');
   const extractionRequired = ['Needs selections', 'Review selections', 'Skipped'].includes(result.status);
@@ -933,9 +1025,7 @@ function renderPreview(result, input, view, exportSettings, original) {
     if (result.issues.length) details.textContent = result.issues.map(issueText).join(' · ');
     return;
   }
-  const outputs = view === 'final'
-    ? result.outputs.map(item => ({ ...item, image: exportSurface(item.image, exportSettings) }))
-    : result.outputs;
+  const { outputs, original } = result;
   selectedPart = Math.min(selectedPart, outputs.length - 1);
   const stageName = byId('preview-view').selectedOptions[0]?.textContent ?? 'Preview';
   const thumbnails = byId('preview-results');
@@ -958,7 +1048,7 @@ function renderPreview(result, input, view, exportSettings, original) {
     if (view === 'final') {
       details.append(button('Download image', async () => {
         try {
-          const blob = await encode(result.outputs[index].image, exportSettings);
+          const blob = await processImage({ kind: 'encode', image: item.image, exportSettings });
           download(blob, outputName(input.file.name, item.part, exportSettings.format));
           if (exportSettings.closeAfterExport && outputs.length === 1 && !result.issues.length && !result.status) {
             closeInputs([input]);
@@ -989,16 +1079,22 @@ async function updatePreview(input, signal) {
   const view = previewStage;
   const { steps, export: exportSettings } = snapshotRecipe();
   try {
-    const image = await decodeInput(input, signal);
-    signal.throwIfAborted();
-    const result = view === 'original'
-      ? { outputs: [{ image, part: null }], issues: [] }
-      : await runRecipe(image, steps, input.selections, { stopAt: view, signal });
-    signal.throwIfAborted();
+    const result = await processInput(input, {
+      kind: 'preview',
+      steps: view === 'original' ? [] : steps,
+      selections: input.selections,
+      stopAt: view,
+      includeOriginal: view !== 'original',
+      exportSettings: view === 'final' ? exportSettings : undefined,
+    }, signal);
+    if (signal.aborted) {
+      releaseImages(result);
+      return;
+    }
     if (view === 'final') input.resultStatus = result.issues.length
       ? (result.outputs.length ? 'Partial result' : 'No result')
       : result.outputs.length ? 'Ready' : null;
-    renderPreview(result, input, view, exportSettings, image);
+    renderPreview(result, input, view, exportSettings);
   } catch (error) {
     if (signal.aborted) return;
     renderPreview({ outputs: [], issues: [], status: error.message }, input, view, exportSettings);
@@ -1006,11 +1102,11 @@ async function updatePreview(input, signal) {
   renderInputs();
 }
 
-async function decodeInput(input, signal) {
+async function processInput(input, job, signal) {
   try {
-    return await decode(input.file);
+    return await processImage({ ...job, file: input.file }, signal);
   } catch (error) {
-    if (!signal?.aborted) input.error = error.message;
+    if (error.sourceError && !signal?.aborted) input.error = error.message;
     throw error;
   }
 }
@@ -1023,10 +1119,10 @@ async function startExtraction(input) {
   const key = extractionKey(steps, step.id);
   const existing = input.selections.get(step.id);
   chooseInput(input);
+  let result;
   try {
     const upstream = steps.slice(0, steps.findIndex(item => item.id === step.id));
-    const image = await decodeInput(input);
-    const result = await runRecipe(image, upstream, input.selections);
+    result = await processInput(input, { kind: 'preview', steps: upstream, selections: input.selections });
     const currentStep = extractionStep();
     if (!inputs.includes(input) || currentStep?.id !== step.id || extractionKey(recipe.steps, step.id) !== key) return;
     if (!result.outputs.length) throw new Error(result.issues.map(issueText).join(' · ') || 'No image reached extraction.');
@@ -1051,10 +1147,12 @@ async function startExtraction(input) {
         }
       },
     });
+    result = undefined; // The selection editor owns the bitmap until its dialog closes.
   } catch (error) {
     notify(error.message);
     renderInputs();
   } finally {
+    releaseImages(result);
     openingEditor = false;
   }
 }
@@ -1121,20 +1219,14 @@ async function exportBatch(batch, snapshot, { automatic = false } = {}) {
           issues.push(prefix + status);
           continue;
         }
-        const image = await decodeInput(input, signal);
-        const result = await runRecipe(image, snapshot.steps, selections, { signal });
+        const result = await processInput(input, {
+          kind: 'export', steps: snapshot.steps, selections, exportSettings: snapshot.export,
+        }, signal);
         if (result.status) issues.push(prefix + result.status);
         for (const issue of result.issues) issues.push(prefix + issueText(issue));
-        for (const output of result.outputs) {
-          signal.throwIfAborted();
-          try {
-            const blob = await encode(output.image, snapshot.export);
-            signal.throwIfAborted();
-            ready.push({ blob, name: outputName(input.file.name, output.part, snapshot.export.format, reserved) });
-          } catch (error) {
-            signal.throwIfAborted();
-            issues.push(prefix + (output.part ? 'Part ' + output.part + ' · ' : '') + error.message);
-          }
+        for (const { part, blob, error } of result.outputs) {
+          if (error !== undefined) issues.push(prefix + (part ? 'Part ' + part + ' · ' : '') + error);
+          else ready.push({ blob, name: outputName(input.file.name, part, snapshot.export.format, reserved) });
         }
         if (snapshot.export.closeAfterExport && ready.length > outputCount && issues.length === issueCount) {
           completed.push(input);
@@ -1212,6 +1304,7 @@ byId('undo-recipe').onclick = () => {
     for (const step of recipe.steps) input.selections.delete(step.id);
   }
   recipe = restore;
+  expandedSteps = new WeakSet();
   previousRecipe = null;
   previewStage = 'final';
   selectedPart = 0;
@@ -1234,17 +1327,30 @@ byId('recipe-file').onchange = async (event) => {
   if (!file) return;
   try {
     const next = parseRecipe(await file.text());
-    rememberRecipe(next);
     replaceRecipe(next);
-    notify('Recipe imported.');
+    try {
+      await rememberRecipe(next);
+      notify('Recipe imported.');
+    } catch {
+      notify('Recipe imported for this session. Could not save it to browser storage.');
+    }
   } catch (error) {
     notify('Recipe import failed. ' + error.message);
   }
 };
-byId('save-recipe').onclick = () => {
-  download(new Blob([serializeRecipe(recipe)], { type: 'application/json' }),
-    safeName(recipe.name.trim() || 'recipe') + '.json');
-  rememberRecipe(recipe);
+byId('export-recipe').onclick = () => {
+  const json = new Blob([serializeRecipe(recipe)], { type: 'application/json' });
+  const filename = safeName(recipe.name.trim() || 'recipe') + '.json';
+
+  download(json, filename);
+};
+byId('save-recipe').onclick = async () => {
+  try {
+    await rememberRecipe(recipe);
+    notify('Recipe saved.');
+  } catch {
+    notify('Could not save the recipe to browser storage.');
+  }
 };
 byId('open-images').onclick = () => byId('files').click();
 byId('files').onchange = (event) => {
@@ -1386,6 +1492,7 @@ themeButton.onclick = () => {
 };
 
 renderRecipeLibrary();
+void restoreSavedRecipes();
 renderRecipe();
 renderInputs();
 renderEmptyPreview();
