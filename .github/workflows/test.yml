@@ -22,6 +22,10 @@ jobs:
           python-version: '3.13'
       - name: Install npm dependencies
         run: npm ci
+      - name: Run linters
+        run: npm run lint
+      - name: Check JavaScript types
+        run: npm run typecheck
       - name: Run unit tests
         run: npm run test:unit
       - name: Install Chromium and system dependencies

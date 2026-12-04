@@ -1,22 +1,50 @@
 import { polygonHasArea, shapePath } from '../images/images.js';
 
-const byId = (id) => document.getElementById(id);
+/**
+ * @typedef {import('../images/images.js').SelectionShape} SelectionShape
+ * @typedef {{image: ImageBitmap, name: string, shapes: SelectionShape[], review: boolean, autoExportLabel?: string, commit: (update: {shapes: SelectionShape[], skipped: boolean, next: boolean}) => void}} EditorOptions
+ * @typedef {{image: ImageBitmap, shapes: SelectionShape[], review: boolean, commit: EditorOptions['commit'], tool: string, fitScale: number, draft?: SelectionShape | null, gesture?: {pointerId: number, x: number, y: number, left: number, top: number} | null, history: SelectionShape[][]}} EditorSession
+ */
+
+/**
+ * @typedef {object} PageControls
+ * @property {HTMLDialogElement} extract-dialog
+ * @property {HTMLCanvasElement} extract-canvas
+ * @property {HTMLInputElement} extract-zoom
+ * @property {HTMLInputElement} extract-zoom-value
+ * @property {HTMLButtonElement} finish-polygon
+ * @property {HTMLButtonElement} undo-shape
+ * @property {HTMLButtonElement} save-shapes
+ * @property {HTMLButtonElement} save-next
+ */
+
+/**
+ * @template {string} Id
+ * @param {Id} id
+ * @returns {Id extends keyof PageControls ? PageControls[Id] : HTMLElement}
+ */
+const byId = (id) => /** @type {Id extends keyof PageControls ? PageControls[Id] : HTMLElement} */ (document.getElementById(id));
 const dialog = byId('extract-dialog');
 const surface = byId('extract-canvas');
 const viewport = byId('extract-viewport');
 const zoom = byId('extract-zoom');
 const zoomValue = byId('extract-zoom-value');
-const drawing = surface.getContext('2d');
+const drawing = /** @type {CanvasRenderingContext2D} */ (surface.getContext('2d'));
+/** @type {EditorSession | null | undefined} */
 let session;
 
-export function openSelectionEditor({ image, name, shapes, review, commit }) {
-  session = { image, shapes: structuredClone(shapes), review, commit, tool: 'rectangle', history: [] };
+/** @param {EditorOptions} options */
+export function openSelectionEditor({ image, name, shapes, review, commit, autoExportLabel }) {
+  session = { image, shapes: structuredClone(shapes), review, commit, tool: 'rectangle', history: [], fitScale: 1 };
   surface.width = image.width;
   surface.height = image.height;
   byId('extract-file').textContent = name + ' · ' + image.width + ' × ' + image.height;
-  byId('extract-hint').textContent = review
+  const hint = review
     ? 'The image framing changed. Review the old outlines, remove or redraw them, then save.'
     : 'Draw each region you want to keep. Use Pan and Zoom to position the image.';
+  byId('extract-hint').textContent = autoExportLabel
+    ? hint + ' Saving will export using ' + autoExportLabel + '.'
+    : hint;
   dialog.showModal();
   setTool('rectangle');
   fit();
@@ -24,21 +52,25 @@ export function openSelectionEditor({ image, name, shapes, review, commit }) {
 }
 
 function fit() {
+  if (!session) return;
   const scale = Math.min(viewport.clientWidth / surface.width, viewport.clientHeight / surface.height, 1);
   session.fitScale = scale;
-  zoom.value = 100;
+  zoom.value = '100';
   zoomValue.value = zoom.value;
   resizeView();
   viewport.scrollTo(0, 0);
 }
 
 function resizeView() {
+  if (!session) return;
   const scale = session.fitScale * Number(zoom.value) / 100;
   surface.style.width = surface.width * scale + 'px';
   surface.style.height = surface.height * scale + 'px';
 }
 
+/** @param {string} tool */
 function setTool(tool) {
+  if (!session) return;
   session.tool = tool;
   session.draft = null;
   session.gesture = null;
@@ -50,6 +82,7 @@ function setTool(tool) {
 }
 
 function drawShapes() {
+  if (!session) return;
   drawing.clearRect(0, 0, surface.width, surface.height);
   drawing.drawImage(session.image, 0, 0);
   drawing.lineWidth = 2 * surface.width / Math.max(1, surface.getBoundingClientRect().width);
@@ -72,6 +105,7 @@ function drawShapes() {
   }
 }
 
+/** @param {SelectionShape} shape */
 function validShape(shape) {
   if (shape.tool === 'rectangle') {
     const [start, end] = shape.points;
@@ -80,6 +114,7 @@ function validShape(shape) {
   return polygonHasArea(shape.points, surface.width, surface.height);
 }
 
+/** @param {SelectionShape} shape */
 function intersectsImage(shape) {
   if (shape.tool !== 'rectangle') return validShape(shape);
   return shape.points.some(point => point.x > 0) && shape.points.some(point => point.y > 0)
@@ -87,6 +122,7 @@ function intersectsImage(shape) {
 }
 
 function update() {
+  if (!session) return;
   drawShapes();
   byId('finish-polygon').disabled = session.draft?.tool !== 'polygon' || !validShape(session.draft);
   byId('undo-shape').disabled = !session.draft && !session.history.length;
@@ -98,17 +134,22 @@ function update() {
   for (const [index, shape] of session.shapes.entries()) {
     const button = document.createElement('button');
     button.textContent = 'Remove part ' + (index + 1) + (intersectsImage(shape) ? '' : ' (no area inside image)');
-    button.onclick = () => changeShapes(session.shapes.filter((_, partIndex) => partIndex !== index));
+    button.onclick = () => {
+      if (session) changeShapes(session.shapes.filter((_, partIndex) => partIndex !== index));
+    };
     list.append(button);
   }
 }
 
+/** @param {SelectionShape[]} shapes */
 function changeShapes(shapes) {
+  if (!session) return;
   session.history.push(session.shapes);
   session.shapes = shapes;
   update();
 }
 
+/** @param {PointerEvent} event */
 function pointAt(event) {
   const bounds = surface.getBoundingClientRect();
   return {
@@ -139,14 +180,16 @@ surface.addEventListener('pointerdown', (event) => {
 
 surface.addEventListener('pointermove', (event) => {
   const gesture = session?.gesture;
-  if (!gesture || gesture.pointerId !== event.pointerId) return;
+  if (!session || !gesture || gesture.pointerId !== event.pointerId) return;
   if (session.tool === 'pan') {
     viewport.scrollTo(gesture.left + gesture.x - event.clientX, gesture.top + gesture.y - event.clientY);
     return;
   }
+  const draft = session.draft;
+  if (!draft) return;
   const point = pointAt(event);
-  if (session.tool === 'rectangle') session.draft.points[1] = point;
-  else session.draft.points.push(point);
+  if (session.tool === 'rectangle') draft.points[1] = point;
+  else draft.points.push(point);
   drawShapes();
 });
 
@@ -168,32 +211,37 @@ surface.addEventListener('lostpointercapture', () => {
 });
 
 function save({ skipped = false, next = false } = {}) {
+  if (!session) return;
   const { commit, shapes } = session;
   dialog.close();
   commit({ shapes, skipped, next });
 }
 
 byId('tools').addEventListener('click', (event) => {
-  if (event.target.dataset.tool) setTool(event.target.dataset.tool);
+  if (event.target instanceof HTMLElement && event.target.dataset.tool) setTool(event.target.dataset.tool);
 });
 byId('fit-extract').onclick = fit;
-zoom.oninput = () => {
+function updateZoom() {
   zoomValue.value = zoom.value;
   resizeView();
   drawShapes();
-};
+}
+zoom.oninput = updateZoom;
 zoomValue.onchange = () => {
   if (Number.isFinite(zoomValue.valueAsNumber)) zoom.value = zoomValue.value;
-  zoom.oninput();
+  updateZoom();
 };
 byId('undo-shape').onclick = () => {
+  if (!session) return;
   if (session.draft?.tool === 'polygon' && session.draft.points.length > 1) session.draft.points.pop();
   else if (session.draft) session.draft = null;
-  else session.shapes = session.history.pop();
+  else session.shapes = session.history.pop() ?? session.shapes;
   update();
 };
 byId('finish-polygon').onclick = () => {
+  if (!session) return;
   const shape = session.draft;
+  if (!shape) return;
   session.draft = null;
   changeShapes([...session.shapes, shape]);
 };

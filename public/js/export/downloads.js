@@ -1,3 +1,5 @@
+/** @typedef {{blob: Blob, name: string}} DownloadFile */
+
 const encoder = new TextEncoder();
 const localHeaderSize = 30;
 const directoryHeaderSize = 46;
@@ -10,12 +12,28 @@ const crcTable = Uint32Array.from({ length: 256 }, (_, byte) => {
   return crc;
 });
 
-function crc32(bytes) {
+const checksumChunkSize = 1024 * 1024;
+
+/**
+ * @param {Blob} blob
+ * @param {AbortSignal} [signal]
+ */
+async function crc32(blob, signal) {
   let crc = 0xffffffff;
-  for (const byte of bytes) crc = (crc >>> 8) ^ crcTable[(crc ^ byte) & 255];
+  for (let offset = 0; offset < blob.size; offset += checksumChunkSize) {
+    signal?.throwIfAborted();
+    const chunk = blob.slice(offset, offset + checksumChunkSize);
+    const bytes = new Uint8Array(await chunk.arrayBuffer());
+    signal?.throwIfAborted();
+    for (const byte of bytes) crc = (crc >>> 8) ^ crcTable[(crc ^ byte) & 255];
+  }
   return (crc ^ 0xffffffff) >>> 0;
 }
 
+/**
+ * @param {number} size
+ * @param {[offset: number, value: number, wide?: boolean][]} fields
+ */
 function zipHeader(size, fields) {
   const view = new DataView(new ArrayBuffer(size));
   for (const [offset, value, wide] of fields) {
@@ -25,6 +43,10 @@ function zipHeader(size, fields) {
   return view.buffer;
 }
 
+/**
+ * @param {DownloadFile[]} files
+ * @param {AbortSignal} [signal]
+ */
 export async function makeZip(files, signal) {
   const entries = [];
   const directory = [];
@@ -44,9 +66,7 @@ export async function makeZip(files, signal) {
       throw new Error('Results exceed the 4 GB ZIP limit.');
     }
 
-    const bytes = new Uint8Array(await blob.arrayBuffer());
-    signal?.throwIfAborted();
-    const crc = crc32(bytes);
+    const crc = await crc32(blob, signal);
     const local = zipHeader(localHeaderSize, [
       [0, 0x04034b50, true], [4, 20], [6, 0x0800], [12, 0x21], [14, crc, true],
       [18, size, true], [22, size, true], [26, filename.length],
@@ -70,12 +90,49 @@ export async function makeZip(files, signal) {
   return new Blob([...entries, ...directory, footer], { type: 'application/zip' });
 }
 
+/**
+ * @param {DownloadFile[]} files
+ * @param {AbortSignal} [signal]
+ * @returns {Promise<Blob>}
+ */
+export async function packageZip(files, signal) {
+  signal?.throwIfAborted();
+  const worker = new Worker(new URL('./zip-worker.js', import.meta.url), { type: 'module' });
+  /** @type {(() => void) | undefined} */
+  let abort;
+  try {
+    return await new Promise((resolve, reject) => {
+      abort = () => reject(signal?.reason);
+      signal?.addEventListener('abort', abort, { once: true });
+      worker.onmessage = ({ data }) => {
+        if (data.error !== undefined) reject(new Error(data.error));
+        else resolve(data.archive);
+      };
+      const fail = () => reject(new Error('The ZIP worker stopped unexpectedly.'));
+      worker.onerror = fail;
+      worker.onmessageerror = fail;
+      worker.postMessage(files);
+    });
+  } finally {
+    if (abort) signal?.removeEventListener('abort', abort);
+    worker.terminate();
+  }
+}
+
+/** @param {string} name */
 export function safeName(name) {
+  // eslint-disable-next-line no-control-regex -- Strip control characters from download filenames.
   const result = name.replace(/[<>:"/\\|?*\x00-\x1f]/g, '-').replace(/^[. ]+|[. ]+$/g, '');
   const shortened = result.slice(0, 100).replace(/[\uD800-\uDBFF]$/, '').replace(/[. ]+$/, '');
   return shortened || 'image';
 }
 
+/**
+ * @param {string} filename
+ * @param {number | null} part
+ * @param {string} format
+ * @param {Set<string>} [reserved]
+ */
 export function outputName(filename, part, format, reserved) {
   const stem = safeName(filename.replace(/\.[^.]+$/, '')) + (part ? '-part-' + part : '');
   const extension = format === 'jpeg' ? '.jpg' : '.' + format;
@@ -88,6 +145,10 @@ export function outputName(filename, part, format, reserved) {
   return name;
 }
 
+/**
+ * @param {Blob} blob
+ * @param {string} name
+ */
 export function download(blob, name) {
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');

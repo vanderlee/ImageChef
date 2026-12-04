@@ -130,3 +130,50 @@ test('PNG, JPEG, native WebP and bundled WebP encode decoded pixels with the exp
   }
   expect(wasmRequests).toEqual(['application/wasm']);
 });
+
+test('multipart previews limit retained pixels and report omitted parts without affecting export', async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const { extractionKey } = await import('./js/images/images.js');
+    const { processImage, releaseImages } = await import('./js/images/pipeline.js');
+    const { makeRecipe, makeStep } = await import('./js/recipes/recipes.js');
+    const source = new OffscreenCanvas(4096, 3072);
+    source.getContext('2d').fillRect(0, 0, 20, 20);
+    const file = await source.convertToBlob();
+    const extract = makeStep('extract');
+    const steps = [extract];
+    const shape = { tool: 'rectangle', points: [{ x: 0, y: 0 }, { x: 4096, y: 3072 }] };
+    const selections = new Map([[extract.id, {
+      shapes: [shape, shape, shape], key: extractionKey(steps, extract.id),
+    }]]);
+    const preview = await processImage({ kind: 'preview', file, steps, selections });
+    const previewParts = preview.outputs.map(output => output.part);
+    releaseImages(preview);
+    const exportJob = { kind: 'export', file, steps, selections, exportSettings: makeRecipe().export };
+    const exported = await processImage(exportJob);
+    const limited = await processImage({ ...exportJob, outputByteLimit: exported.outputs[0].blob.size });
+    return {
+      previewParts,
+      issues: preview.issues,
+      exportParts: exported.outputs.filter(output => output.blob).map(output => output.part),
+      limited,
+    };
+  });
+  expect(result.previewParts).toEqual([1, 2]);
+  expect(result.issues).toEqual([expect.objectContaining({ part: 3, message: expect.stringContaining('preview pixel budget') })]);
+  expect(result.exportParts).toEqual([1, 2, 3]);
+  expect(result.limited).toEqual({ byteLimitExceeded: true });
+});
+
+test('ZIP packaging can be cancelled while the browser is responsive, and retried', async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const { packageZip } = await import('./js/export/downloads.js');
+    const controller = new AbortController();
+    const largeFile = { name: 'large.png', blob: new Blob([new Uint8Array(64 * 1024 * 1024)]) };
+    const processing = packageZip([largeFile], controller.signal);
+    setTimeout(() => controller.abort(), 0);
+    const cancellation = await processing.then(() => null, error => error.name);
+    const archive = await packageZip([{ name: 'small.png', blob: new Blob(['small']) }]);
+    return [cancellation, archive.type];
+  });
+  expect(result).toEqual(['AbortError', 'application/zip']);
+});

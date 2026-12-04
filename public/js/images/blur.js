@@ -1,5 +1,6 @@
 // A Gaussian approximation for browsers without Canvas 2D filters. Each
 // sliding box pass is linear in the scanline length, independent of radius.
+/** @param {number} sigma */
 function boxRadii(sigma) {
   const smaller = Math.floor((Math.sqrt(4 * sigma * sigma + 1) - 1) / 2);
   const larger = smaller + 1;
@@ -9,6 +10,12 @@ function boxRadii(sigma) {
   return Array.from({ length: 3 }, (_, index) => index < largerCount ? larger : smaller);
 }
 
+/**
+ * @param {Float32Array} line
+ * @param {Float32Array} scratch
+ * @param {number} length
+ * @param {number[]} radii
+ */
 function blurLine(line, scratch, length, radii) {
   let source = line;
   let target = scratch;
@@ -28,6 +35,13 @@ function blurLine(line, scratch, length, radii) {
   return source;
 }
 
+/**
+ * @param {ImageData | import('./canvas.js').AlphaMask} source
+ * @param {ImageData} target
+ * @param {number} sigma
+ * @param {number} left
+ * @param {number} top
+ */
 export function blurPixels(source, target, sigma, left, top) {
   const { width, height } = target;
   const radii = boxRadii(sigma);
@@ -42,13 +56,15 @@ export function blurPixels(source, target, sigma, left, top) {
 
   const intermediate = new Float32Array(width * (lastRow - firstRow));
   const alpha = new Uint16Array(width * height);
-  for (const channel of source.alpha ? [3] : [3, 0, 1, 2]) {
+  const mask = 'alpha' in source ? source.alpha : undefined;
+  const rgba = 'data' in source ? source.data : undefined;
+  for (const channel of rgba ? [3, 0, 1, 2] : [3]) {
     for (let row = firstRow; row < lastRow; row++) {
       line.fill(0);
       for (let column = firstColumn; column < lastColumn; column++) {
         const pixel = (row - top) * source.width + column - left;
-        const coverage = source.alpha?.[pixel] ?? source.data[pixel * 4 + 3];
-        line[column + padding] = channel === 3 ? coverage : source.data[pixel * 4 + channel] * coverage / 255;
+        const coverage = mask?.[pixel] ?? rgba?.[pixel * 4 + 3] ?? 0;
+        line[column + padding] = channel === 3 || !rgba ? coverage : rgba[pixel * 4 + channel] * coverage / 255;
       }
       const horizontal = blurLine(line, scratch, width + 2 * padding, radii);
       intermediate.set(horizontal.subarray(padding, padding + width), (row - firstRow) * width);

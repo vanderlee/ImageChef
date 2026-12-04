@@ -215,3 +215,110 @@ test('step search, toggling, and removal update the saved draft and preview choi
   await page.reload();
   await expect(page.locator('#steps > li')).toHaveCount(0);
 });
+
+test('importing and saving recipes with a shared name preserves every saved version', async ({ page }) => {
+  const recipe = makeRecipe();
+  recipe.name = 'Shared name';
+  recipe.description = 'Imported original';
+  await importRecipe(page, recipe);
+  await page.locator('#recipe-description').fill('Edited copy');
+  await page.locator('#save-recipe').click();
+  await expect(page.locator('#notice')).toHaveText('Recipe saved.');
+  recipe.description = 'Second import';
+  await importRecipe(page, recipe);
+  await page.reload();
+
+  const saved = page.locator('#saved-recipes .saved-recipe');
+  await expect(saved).toHaveCount(3);
+  for (const description of ['Imported original', 'Edited copy', 'Second import']) {
+    await saved.and(page.locator('[title="' + description + '"]')).click();
+    await expect(page.locator('#recipe-description')).toHaveValue(description);
+  }
+  await saved.and(page.locator('[title="Edited copy"]')).locator('..').getByRole('button', { name: 'Delete Shared name' }).click();
+  await page.locator('#confirm-removal').click();
+  await expect(saved).toHaveCount(2);
+  await expect(saved.and(page.locator('[title="Imported original"]'))).toHaveCount(1);
+});
+
+test('automatic extraction exports the upload settings and cancels incompatible pending jobs', async ({ page }) => {
+  const recipe = makeRecipe();
+  recipe.name = 'Upload settings';
+  recipe.steps = [makeStep('extract')];
+  await importRecipe(page, recipe);
+  await page.locator('#auto-download').check();
+  await page.locator('#files').setInputFiles(await sampleImage(page));
+  await expect(page.locator('#batch-feedback')).toContainText('Upload settings (PNG)');
+  await page.locator('#export-settings [data-setting="format"]').selectOption('jpeg');
+
+  await page.getByRole('button', { name: 'Open extraction canvas' }).click();
+  await expect(page.locator('#extract-hint')).toContainText('Saving will export using Upload settings (PNG).');
+  const bounds = await page.locator('#extract-canvas').boundingBox();
+  await page.mouse.move(bounds.x + 4, bounds.y + 4);
+  await page.mouse.down();
+  await page.mouse.move(bounds.x + 20, bounds.y + 20);
+  await page.mouse.up();
+  const [download] = await Promise.all([page.waitForEvent('download'), page.locator('#save-shapes').click()]);
+  expect(download.suggestedFilename()).toBe('sample-part-1.png');
+
+  await page.locator('#files').setInputFiles(await sampleImage(page, 'pending.png'));
+  await expect(page.locator('#batch-feedback')).toContainText('Upload settings (JPEG)');
+  await page.locator('#blank-recipe').click();
+  await expect(page.locator('#batch-feedback')).toContainText('Automatic export cancelled');
+});
+
+test('the recipe library migrates entries from the name-keyed store', async ({ page }) => {
+  const recipe = makeRecipe();
+  recipe.name = 'Saved before upgrade';
+  recipe.description = 'Existing saved recipe';
+  await page.evaluate(async entry => {
+    await new Promise((resolve, reject) => {
+      const removal = indexedDB.deleteDatabase('imagechef.recipe-library');
+      removal.onsuccess = resolve;
+      removal.onerror = () => reject(removal.error);
+    });
+    await new Promise((resolve, reject) => {
+      const open = indexedDB.open('imagechef.recipe-library', 1);
+      open.onupgradeneeded = () => open.result.createObjectStore('recipes', { keyPath: 'name' }).add(entry);
+      open.onsuccess = () => {
+        open.result.close();
+        resolve();
+      };
+      open.onerror = () => reject(open.error);
+    });
+  }, { name: recipe.name, source: serializeRecipe(recipe), description: recipe.description });
+  await page.reload();
+  await page.getByRole('button', { name: recipe.name, exact: true }).click();
+  await expect(page.locator('#recipe-description')).toHaveValue(recipe.description);
+  await page.locator('#save-recipe').click();
+  await expect(page.getByRole('button', { name: recipe.name, exact: true })).toHaveCount(2);
+});
+
+test('automatic batches wait in order and preserve the settings captured when queued', async ({ page }) => {
+  const recipe = makeRecipe();
+  recipe.name = 'Queued batches';
+  await importRecipe(page, recipe);
+  await page.locator('#auto-download').check();
+  const first = await sampleImage(page, 'first.png');
+  const second = await sampleImage(page, 'second.png');
+  const queued = await sampleImage(page, 'queued.png');
+
+  const { promise: releaseZip, resolve: resumeZip } = Promise.withResolvers();
+  await page.route('**/js/export/zip-worker.js', async route => {
+    await releaseZip;
+    await route.continue();
+  });
+  const downloads = [];
+  page.on('download', download => downloads.push(download.suggestedFilename()));
+  try {
+    await page.locator('#files').setInputFiles([first, second]);
+    await expect(page.locator('#batch-feedback')).toHaveText(/Preparing ZIP/);
+    await page.locator('#files').setInputFiles(queued);
+    await page.locator('#export-settings [data-setting="format"]').selectOption('jpeg');
+    expect(downloads).toEqual([]);
+  } finally {
+    resumeZip();
+  }
+
+  await expect.poll(() => downloads).toEqual(['Queued batches.zip', 'queued.png']);
+  await expect(page.locator('#batch-feedback')).toHaveText('Exported 1 image.');
+});

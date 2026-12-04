@@ -1,12 +1,45 @@
 import { blackAndWhite, paletteNames } from '../images/palettes.js';
 
+/**
+ * @typedef {string | number | boolean} Setting
+ * @typedef {Record<string, Setting>} Settings
+ * @typedef {{label: string, value: Setting, options?: string[], min?: number, max?: number, sliderMax?: number, optional?: boolean}} Field
+ * @typedef {Record<string, Field>} Fields
+ * @typedef {{name: string, description: string, icon: string, group?: string, fields: Fields}} OperationDefinition
+ * @typedef {{file?: File, image?: import('../images/canvas.js').Surface, name: string, revision: string}} Watermark
+ * @typedef {{id: string, type: string, enabled: boolean, settings: Settings, watermark?: Watermark}} RecipeStep
+ * @typedef {{name: string, description: string, steps: RecipeStep[], export: ExportSettings}} Recipe
+ * @typedef {{name: string, description: string, icon: string, tone?: string, steps: {type: string, settings?: Settings}[], format: string, quality?: number}} RecipePreset
+ * @typedef {{[Key in keyof typeof exportFields]: (typeof exportFields)[Key]['value']}} ExportSettings
+ */
+
+/**
+ * @param {string} label
+ * @param {number} value
+ * @param {number} min
+ * @param {number} max
+ */
 const number = (label, value, min, max) => ({ label, value, min, max });
+/** @param {string} label */
 const flag = (label) => ({ label, value: false });
+/**
+ * @param {string} label
+ * @param {string} value
+ */
 const color = (label, value) => ({ label, value });
+/** @param {number} value */
 const trimThreshold = (value) => number('Crop alpha cutoff (%)', value, 0, 100);
+/**
+ * @param {string} label
+ * @param {string} value
+ * @param {string[]} options
+ */
 const choice = (label, value, options) => ({ label, value, options });
+/** @param {number} value */
 const opacity = (value) => number('Opacity (%)', value, 0, 100);
+/** @param {number} value */
 const radius = (value) => number('Radius (px)', value, 0, 100);
+/** @param {number} value */
 const angle = (value) => number('Angle (°)', value, 0, 360);
 const shadowFields = {
   color: color('Color', '#000000'),
@@ -16,6 +49,7 @@ const shadowFields = {
   blur: number('Blur (px)', 4, 0, 100),
 };
 
+/** @type {Record<string, OperationDefinition>} */
 export const operations = {
   resize: {
     name: 'Resize', icon: '↔', description: 'Stretch, fit, or contain within a target size',
@@ -222,6 +256,10 @@ export const exportFields = {
   closeAfterExport: { ...flag('Close image after output'), optional: true },
 };
 
+/**
+ * @param {string} key
+ * @param {ExportSettings} settings
+ */
 export function exportFieldVisible(key, settings) {
   const { format, webpMode, webpGoal, jpegGoal } = settings;
   const webpLossy = format === 'webp' && webpMode === 'lossy';
@@ -258,6 +296,7 @@ export const defaultPreset = {
   icon: operations.trim.icon, steps: cleanupSteps, format: 'webp', quality: 50,
 };
 
+/** @type {RecipePreset[]} */
 export const presets = [
   { name: 'Sticker cutout', description: 'Clean up transparent edges and outline the image like a sticker. Save as WebP.', icon: '✦', tone: 'mint',
     steps: [...cleanupSteps, { type: 'contour' }], format: 'webp' },
@@ -299,10 +338,19 @@ export const presets = [
     icon: operations.extract.icon, steps: extractionSteps, format: 'webp' },
 ];
 
+/**
+ * @param {Fields} fields
+ * @returns {Settings}
+ */
 function defaults(fields) {
   return Object.fromEntries(Object.entries(fields).map(([name, field]) => [name, field.value]));
 }
 
+/**
+ * @param {string} type
+ * @param {Settings} [settings]
+ * @returns {RecipeStep}
+ */
 export function makeStep(type, settings, enabled = true) {
   return { id: nextId(), type, enabled, settings: { ...defaults(operations[type].fields), ...settings } };
 }
@@ -313,6 +361,10 @@ export function nextId() {
   return String(++sequence);
 }
 
+/**
+ * @param {RecipePreset} [preset]
+ * @returns {Recipe}
+ */
 export function makeRecipe(preset) {
   const settings = defaults(exportFields);
   if (preset) {
@@ -320,9 +372,11 @@ export function makeRecipe(preset) {
     settings.quality = preset.quality ?? settings.quality;
   }
   const steps = (preset?.steps ?? []).map(({ type, settings }) => makeStep(type, settings));
-  return { name: preset?.name ?? 'Untitled recipe', description: preset?.description ?? '', steps, export: settings };
+  return { name: preset?.name ?? 'Untitled recipe', description: preset?.description ?? '', steps,
+    export: /** @type {ExportSettings} */ (settings) };
 }
 
+/** @param {Recipe} recipe */
 export function serializeRecipe(recipe) {
   return JSON.stringify({
     version: 2,
@@ -333,24 +387,35 @@ export function serializeRecipe(recipe) {
   }, null, 2);
 }
 
+/**
+ * @param {unknown} values
+ * @param {Fields} fields
+ * @param {string} label
+ * @returns {Settings}
+ */
 function validateFields(values, fields, label) {
   if (!values || typeof values !== 'object' || Array.isArray(values)) {
     throw new Error(label + ' must contain settings.');
   }
-  for (const name of Object.keys(values)) {
+  const input = /** @type {Record<string, unknown>} */ (values);
+  for (const name of Object.keys(input)) {
     if (!Object.hasOwn(fields, name)) throw new Error(label + ' has an unsupported setting: ' + name);
   }
   return Object.fromEntries(Object.entries(fields).map(([name, field]) => {
-    const value = field.optional && !Object.hasOwn(values, name) ? field.value : values[name];
-    const valid = field.options ? field.options.includes(value)
-      : typeof field.value === 'number' ? Number.isInteger(value) && value >= field.min && value <= field.max
+    const value = field.optional && !Object.hasOwn(input, name) ? field.value : input[name];
+    const valid = field.options ? typeof value === 'string' && field.options.includes(value)
+      : typeof field.value === 'number' ? typeof value === 'number' && Number.isInteger(value) && value >= (field.min ?? -Infinity) && value <= (field.max ?? Infinity)
       : typeof field.value === 'boolean' ? typeof value === 'boolean'
       : typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value);
     if (!valid) throw new Error(label + ' has an invalid setting: ' + field.label);
-    return [name, value];
+    return [name, /** @type {Setting} */ (value)];
   }));
 }
 
+/**
+ * @param {string} source
+ * @returns {Recipe}
+ */
 export function parseRecipe(source) {
   const data = JSON.parse(source);
   if (data?.version !== 1 && data?.version !== 2) throw new Error('Unsupported recipe version.');
@@ -361,10 +426,11 @@ export function parseRecipe(source) {
   if (typeof description !== 'string') throw new Error('The recipe description must be text.');
 
   let extractionCount = 0;
-  const steps = data.steps.flatMap((step, index) => {
+  const rawSteps = /** @type {{type?: string, enabled?: boolean, settings?: Record<string, unknown>}[]} */ (data.steps);
+  const steps = rawSteps.flatMap((step, index) => {
     const label = 'Step ' + (index + 1);
     const fields = stepFields(step?.type, data.version);
-    if (!fields) throw new Error(label + ' is an unsupported operation.');
+    if (!fields || typeof step.type !== 'string') throw new Error(label + ' is an unsupported operation.');
     if (typeof step.enabled !== 'boolean') throw new Error(label + ' needs an enabled setting.');
     if (step.type === 'extract' && ++extractionCount > 1) throw new Error('Only one Extract Parts step is allowed.');
     let settings;
@@ -388,9 +454,15 @@ export function parseRecipe(source) {
     ...exportFields,
     webpExact: { ...flag('Preserve RGB under transparent pixels'), optional: true },
   }, 'Export');
-  return { name: data.name, description, steps, export: settings };
+  return { name: data.name, description, steps, export: /** @type {ExportSettings} */ (settings) };
 }
 
+/**
+ * @param {object} values
+ * @param {Fields} fields
+ * @param {string} label
+ * @returns {Settings}
+ */
 function migrateResizeSettings(values, fields, label) {
   const { width, height, lockBounds, pixelArt, percentage, limitOutputSize } = fields;
   const legacyFields = { width, height, lockBounds, pixelArt, percentage: { ...percentage, optional: true } };
@@ -411,6 +483,11 @@ function migrateResizeSettings(values, fields, label) {
   return { ...settings, units: 'percentage', limitOutputSize: true, percentage: 100, heightPercentage: 100 };
 }
 
+/**
+ * @param {unknown} settings
+ * @param {Fields} fields
+ * @param {string} label
+ */
 function validateTrimSettings(settings, fields, label) {
   if (settings && typeof settings === 'object' && !Array.isArray(settings)) {
     if (!Object.keys(settings).length) return {};
@@ -423,6 +500,11 @@ function validateTrimSettings(settings, fields, label) {
   return validateFields(settings, fields, label);
 }
 
+/**
+ * @param {unknown} type
+ * @param {number} version
+ * @returns {Fields | undefined}
+ */
 function stepFields(type, version) {
   if (typeof type !== 'string') return undefined;
   if (type === 'palettize') return { palette: choice('Palette', 'C64', paletteNames) };
@@ -435,6 +517,11 @@ function stepFields(type, version) {
   return Object.hasOwn(operations, type) ? operations[type].fields : undefined;
 }
 
+/**
+ * @param {string} type
+ * @param {Settings} settings
+ * @param {boolean} enabled
+ */
 function migrateStep(type, settings, enabled) {
   if (type === 'cleanup') {
     return [makeStep('clearAlpha', settings, enabled), makeStep('trim', { threshold: 0 }, enabled)];

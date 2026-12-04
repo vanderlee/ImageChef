@@ -1,34 +1,93 @@
 import { operations, presets, defaultPreset, exportFields, exportFieldVisible, makeStep, makeRecipe, parseRecipe, serializeRecipe, nextId } from '../recipes/recipes.js';
 import { deleteSavedRecipe, openRecipeLibrary, readSavedRecipes, writeSavedRecipe } from '../recipes/library.js';
+import { context } from '../images/canvas.js';
 import { canvas, isAnimated, extractionKey, selectionStatus } from '../images/images.js';
 import { processImage, releaseImages } from '../images/pipeline.js';
 import { openSelectionEditor } from './selection-editor.js';
 import { createColorField } from './color-picker.js';
-import { download, makeZip, outputName, safeName } from '../export/downloads.js';
+import { createExportController } from './export-controller.js';
+import { download, outputName, safeName } from '../export/downloads.js';
 
-const byId = (id) => document.getElementById(id);
+/**
+ * @typedef {import('../recipes/recipes.js').Recipe} Recipe
+ * @typedef {import('../recipes/recipes.js').RecipeStep} RecipeStep
+ * @typedef {import('../recipes/recipes.js').Settings} Settings
+ * @typedef {import('../images/images.js').ImageIssue} ImageIssue
+ * @typedef {import('../images/pipeline.js').PreviewJob} PreviewJob
+ * @typedef {import('../images/pipeline.js').ExportJob} ExportJob
+ * @typedef {import('../images/pipeline.js').ImageResults} ImageResults
+ * @typedef {import('../images/pipeline.js').PreviewResult} PreviewResult
+ * @typedef {import('../images/pipeline.js').PreviewPart} PreviewPart
+ * @typedef {{id: string, file: File, selections: Map<string, import('../images/images.js').Selection>, error?: string, animated?: boolean, resultStatus?: string | null}} ImageInput
+ */
+
+/**
+ * @typedef {object} PageControls
+ * @property {HTMLInputElement} recipe-name
+ * @property {HTMLInputElement} recipe-search
+ * @property {HTMLInputElement} step-search
+ * @property {HTMLInputElement} recipe-file
+ * @property {HTMLInputElement} files
+ * @property {HTMLTextAreaElement} recipe-description
+ * @property {HTMLSelectElement} preview-view
+ * @property {HTMLDialogElement} add-step-dialog
+ * @property {HTMLDialogElement} removal-dialog
+ */
+
+/**
+ * @template {string} Id
+ * @param {Id} id
+ * @returns {Id extends keyof PageControls ? PageControls[Id] : HTMLElement}
+ */
+const byId = (id) => /** @type {Id extends keyof PageControls ? PageControls[Id] : HTMLElement} */ (document.getElementById(id));
 // Keep the existing storage key so drafts can migrate across recipe versions.
 const storageKey = 'imagechef.recipe.v1';
-let autoDownload = true;
+/** @type {ImageInput[]} */
+const inputs = [];
+const batchExport = createExportController({
+  inputs, snapshotRecipe, processInput, issueText, closeInputs,
+  onBatchFinished: renderInputs,
+  onPreferenceChanged: persist,
+});
 let recipe = restoreRecipe();
+/**
+ * @type {Recipe | null | undefined}
+ */
 let previousRecipe;
+/** @type {Map<IDBValidKey, Omit<import('../recipes/library.js').SavedRecipe, 'id'>>} */
 const savedRecipes = new Map();
 const recipeLibrary = openRecipeLibrary();
 const trashIcon = '<path d="M3 6h18M9 6V3h6v3m4 0-1 15H6L5 6m5 4v7m4-7v7"/>';
-const inputs = [];
+/**
+ * @type {ImageInput | undefined}
+ */
 let selectedInput;
 let previewStage = 'final';
 let selectedPart = 0;
 let actualSize = false;
+/**
+ * @type {string | undefined}
+ */
 let soloPreviewSide;
+/**
+ * @type {AbortController | undefined}
+ */
 let previewController;
+/**
+ * @type {number | undefined}
+ */
 let previewTimer;
+/**
+ * @type {PreviewResult | undefined}
+ */
 let displayedPreview;
-let exportController;
-let pendingExport;
-const autoExportQueue = [];
+/** @type {WeakMap<RecipeStep, symbol>} */
 const watermarkLoads = new WeakMap();
+/** @type {WeakSet<RecipeStep>} */
 let expandedSteps = new WeakSet();
+/**
+ * @type {number | undefined}
+ */
 let noticeTimer;
 let openingEditor = false;
 
@@ -37,7 +96,7 @@ function restoreRecipe() {
     const saved = localStorage.getItem(storageKey);
     if (!saved) return makeRecipe(defaultPreset);
     const restored = parseRecipe(saved);
-    autoDownload = JSON.parse(saved).autoDownload !== false;
+    batchExport.autoDownload = JSON.parse(saved).autoDownload !== false;
     persist(restored);
     return restored;
   } catch {
@@ -48,12 +107,19 @@ function restoreRecipe() {
 function persist(draft = recipe) {
   try {
     const saved = JSON.parse(serializeRecipe(draft));
-    localStorage.setItem(storageKey, JSON.stringify({ ...saved, autoDownload }));
+    localStorage.setItem(storageKey, JSON.stringify({ ...saved, autoDownload: batchExport.autoDownload }));
   } catch {
     // The recipe remains usable when browser storage is blocked or full.
   }
 }
 
+/**
+ * @template {keyof HTMLElementTagNameMap} Tag
+ * @param {Tag} tag
+ * @param {string} [className]
+ * @param {string} [content]
+ * @returns {HTMLElementTagNameMap[Tag]}
+ */
 function element(tag, className, content) {
   const node = document.createElement(tag);
   if (className) node.className = className;
@@ -61,6 +127,11 @@ function element(tag, className, content) {
   return node;
 }
 
+/**
+ * @param {string | undefined} label
+ * @param {(event: MouseEvent) => void} action
+ * @param {string} [className]
+ */
 function button(label, action, className, disabled = false) {
   const control = element('button', className, label);
   control.type = 'button';
@@ -69,6 +140,11 @@ function button(label, action, className, disabled = false) {
   return control;
 }
 
+/**
+ * @param {string} label
+ * @param {string} icon
+ * @param {(event: MouseEvent) => void} action
+ */
 function stepIconButton(label, icon, action, disabled = false) {
   const control = button(undefined, action, 'step-icon', disabled);
   control.setAttribute('aria-label', label);
@@ -78,6 +154,7 @@ function stepIconButton(label, icon, action, disabled = false) {
   return control;
 }
 
+/** @param {string} message */
 function notify(message) {
   const notice = byId('notice');
   notice.textContent = message;
@@ -90,6 +167,7 @@ function extractionStep() {
   return recipe.steps.find(step => step.type === 'extract' && step.enabled);
 }
 
+/** @param {ImageInput} input */
 function sourceStatus(input) {
   if (input.error) return 'Failed';
   const step = extractionStep();
@@ -101,6 +179,7 @@ function sourceStatus(input) {
   return 'Loaded';
 }
 
+/** @param {Recipe} next */
 function replaceRecipe(next) {
   // Only the active recipe and the recipe available through Undo keep selection data.
   const keep = new Set(recipe.steps.map(step => step.id));
@@ -122,7 +201,7 @@ async function restoreSavedRecipes() {
   try {
     const entries = await readSavedRecipes(await recipeLibrary);
     for (const entry of entries) {
-      if (!savedRecipes.has(entry.name)) savedRecipes.set(entry.name, entry);
+      if (!savedRecipes.has(entry.id)) savedRecipes.set(entry.id, entry);
     }
 
     renderRecipeLibrary();
@@ -131,18 +210,17 @@ async function restoreSavedRecipes() {
   }
 }
 
+/** @param {Recipe} draft */
 async function rememberRecipe(draft) {
   const name = draft.name.trim() || 'Untitled recipe';
   const entry = { name, source: serializeRecipe(draft), description: draft.description };
 
-  try {
-    await writeSavedRecipe(await recipeLibrary, entry);
-  } finally {
-    savedRecipes.set(name, entry);
-    renderRecipeLibrary();
-  }
+  const id = await writeSavedRecipe(await recipeLibrary, entry);
+  savedRecipes.set(id, entry);
+  renderRecipeLibrary();
 }
 
+/** @param {Recipe} next */
 function loadLibraryRecipe(next) {
   replaceRecipe(next);
 
@@ -154,16 +232,20 @@ function loadLibraryRecipe(next) {
   }
 }
 
-function confirmRecipeDeletion(name) {
+/**
+ * @param {IDBValidKey} id
+ * @param {string} name
+ */
+function confirmRecipeDeletion(id, name) {
   confirmRemoval('Delete recipe?', `Delete “${name}” from this browser?`, 'Delete', async () => {
     try {
-      await deleteSavedRecipe(await recipeLibrary, name);
+      await deleteSavedRecipe(await recipeLibrary, id);
     } catch {
       notify('Could not delete the recipe from browser storage.');
       return;
     }
 
-    savedRecipes.delete(name);
+    savedRecipes.delete(id);
     if (document.activeElement?.closest('.saved-recipe-row')) byId('recipe-search').focus();
     renderRecipeLibrary();
   });
@@ -178,13 +260,13 @@ function renderRecipeLibrary() {
   presetList.replaceChildren();
   const results = [];
 
-  for (const [label, { source, description }] of savedRecipes) {
+  for (const [id, { name: label, source, description }] of savedRecipes) {
     const score = scoreMatch(`${label} ${description}`);
     if (!Number.isFinite(score)) continue;
 
     const control = button(label, () => loadLibraryRecipe(parseRecipe(source)), 'preset saved-recipe');
-    control.title = description;
-    const remove = stepIconButton('Delete ' + label, trashIcon, () => confirmRecipeDeletion(label));
+    control.title = description ?? '';
+    const remove = stepIconButton('Delete ' + label, trashIcon, () => confirmRecipeDeletion(id, label));
     remove.setAttribute('aria-haspopup', 'dialog');
 
     const row = element('div', 'saved-recipe-row');
@@ -258,11 +340,13 @@ function renderLibrary() {
   byId('no-matching-steps').hidden = library.childElementCount > 0;
 }
 
+/** @param {string} query @returns {(text: string) => number} */
 function makeSearchScorer(query) {
   const terms = query.match(/[\p{L}\p{N}]+/gu);
   if (!terms) return text => text.toLowerCase().includes(query) ? 0 : Infinity;
 
   return text => {
+    /** @type {string[]} */
     const words = text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
     let score = 0;
     for (const term of terms) {
@@ -281,6 +365,10 @@ function makeSearchScorer(query) {
   };
 }
 
+/**
+ * @param {string} term
+ * @param {string} word
+ */
 function fuzzySearchMatch(term, word) {
   if (term.length < 3) return false;
 
@@ -305,6 +393,10 @@ function fuzzySearchMatch(term, word) {
     && term.slice(mismatch + 2) === word.slice(mismatch + 2);
 }
 
+/**
+ * @param {KeyboardEvent} event
+ * @param {HTMLInputElement} search
+ */
 function clearSearchOnEscape(event, search) {
   if (event.key !== 'Escape' || event.isComposing || !search.value) return;
 
@@ -313,11 +405,16 @@ function clearSearchOnEscape(event, search) {
   search.dispatchEvent(new Event('input', { bubbles: true }));
 }
 
+/**
+ * @param {KeyboardEvent} event
+ * @param {HTMLElement} results
+ * @param {string} resultSelector
+ */
 function navigateSearchResults(event, results, resultSelector) {
   if (event.isComposing || !['ArrowUp', 'ArrowDown', 'Enter'].includes(event.key)) return;
 
   const highlighted = results.querySelector('[aria-current="true"]');
-  if (!highlighted) return;
+  if (!(highlighted instanceof HTMLElement)) return;
 
   event.preventDefault();
   if (event.key === 'Enter') {
@@ -337,6 +434,7 @@ function navigateSearchResults(event, results, resultSelector) {
   next.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
 
+/** @param {RecipeStep} step */
 function renderWatermarkImage(step) {
   const controls = element('div', 'watermark-image');
   const label = element('label', 'watermark-drop');
@@ -356,6 +454,7 @@ function renderWatermarkImage(step) {
   });
   remove.hidden = !step.watermark;
 
+  /** @param {File[]} files */
   async function loadImage(files) {
     if (!files.length) return;
     const request = Symbol();
@@ -374,18 +473,18 @@ function renderWatermarkImage(step) {
     } catch (error) {
       if (watermarkLoads.get(step) !== request) return;
       status.textContent = step.watermark
-        ? error.message + ' Still using ' + step.watermark.name + '.'
-        : error.message;
+        ? (error instanceof Error ? error.message : String(error)) + ' Still using ' + step.watermark.name + '.'
+        : (error instanceof Error ? error.message : String(error));
     }
   }
 
   picker.addEventListener('change', () => {
-    void loadImage([...picker.files]);
+    void loadImage([...(picker.files ?? [])]);
     picker.value = '';
   });
-  for (const type of ['dragenter', 'dragover', 'drop']) {
+  for (const type of /** @type {const} */ (['dragenter', 'dragover', 'drop'])) {
     label.addEventListener(type, event => {
-      if (!event.dataTransfer.types.includes('Files')) return;
+      if (!event.dataTransfer?.types.includes('Files')) return;
       event.preventDefault();
       event.stopPropagation();
       clearDropOverlay();
@@ -395,40 +494,51 @@ function renderWatermarkImage(step) {
     });
   }
   label.addEventListener('dragleave', event => {
-    if (!label.contains(event.relatedTarget)) label.classList.remove('dragging');
+    if (!(event.relatedTarget instanceof Node) || !label.contains(event.relatedTarget)) label.classList.remove('dragging');
   });
   label.append(status, picker);
   controls.append(label, remove);
   return controls;
 }
 
+/**
+ * @param {import('../recipes/recipes.js').Fields} definitions
+ * @param {Settings} values
+ * @param {(key: string) => void} onChange
+ * @param {(key: string) => boolean} [visible]
+ */
 function renderFields(definitions, values, onChange, visible = () => true) {
   const fields = document.createDocumentFragment();
+  /** @type {HTMLInputElement | undefined} */
   let opacityControl;
+  /** @type {HTMLInputElement | undefined} */
   let opacitySlider;
   for (const [key, field] of Object.entries(definitions)) {
     if (!visible(key)) continue;
     if (!field.options && typeof field.value === 'string') {
-      const readOpacity = key === 'color' && typeof values.opacity === 'number' ? () => values.opacity : undefined;
-      fields.append(createColorField(key, field.label, values[key] ?? field.value, (color, opacity) => {
+      const readOpacity = key === 'color' && typeof values.opacity === 'number' ? () => Number(values.opacity) : undefined;
+      fields.append(createColorField(key, field.label, String(values[key] ?? field.value), (color, opacity) => {
         values[key] = color;
         if (readOpacity) {
           values.opacity = opacity;
-          opacityControl.value = opacity;
-          opacitySlider.value = opacity;
+          if (opacityControl) opacityControl.value = String(opacity);
+          if (opacitySlider) opacitySlider.value = String(opacity);
         }
         onChange(key);
       }, readOpacity));
       continue;
     }
+    /** @type {HTMLElement} */
     let label = element('label', 'field');
     const control = document.createElement(field.options ? 'select' : 'input');
-    if (field.options) {
-      for (const option of field.options) {
+    if (control instanceof HTMLSelectElement) {
+      for (const option of field.options ?? []) {
+        /** @type {Record<string, string>} */
         const names = { png: 'PNG', webp: 'WebP', jpeg: 'JPEG', margins: 'Add margins', fixed: 'Fit to canvas',
           transparency: 'Transparency', color: 'Specific color', auto: 'Auto-detect',
           paper: 'White Paper', matte: 'Existing Alpha Matte',
           levels: 'Per-channel levels', ordered: 'Ordered (Bayer 4×4)', floydSteinberg: 'Floyd–Steinberg' };
+        /** @type {Record<string, string>} */
         const exportNames = { browser: 'Browser default', nearLossless: 'Near-lossless', size: 'File size', psnr: 'PSNR' };
         const display = names[option] ?? exportNames[option] ?? (key === 'rotation' ? option + '°'
           : option.charAt(0).toUpperCase() + option.slice(1));
@@ -436,29 +546,33 @@ function renderFields(definitions, values, onChange, visible = () => true) {
       }
     } else if (typeof field.value === 'number') {
       control.type = 'number';
-      control.min = field.min;
-      control.max = field.max;
+      control.min = String(field.min);
+      control.max = String(field.max);
       control.step = '1';
     } else {
       control.type = 'checkbox';
     }
     control.dataset.setting = key;
-    control.value = values[key];
-    control.checked = values[key] === true;
+    control.value = String(values[key]);
+    if (control instanceof HTMLInputElement) control.checked = values[key] === true;
 
+    /** @type {HTMLInputElement | undefined} */
     let slider;
-    if (control.type === 'number' && (field.sliderMax || field.max - field.min <= 500)) {
+    const { min, max } = field;
+    if (control instanceof HTMLInputElement && control.type === 'number'
+      && min !== undefined && max !== undefined && (field.sliderMax || max - min <= 500)) {
       label = element('div', 'field');
       slider = element('input');
       slider.type = 'range';
       slider.min = control.min;
-      slider.max = field.sliderMax ?? field.max;
+      slider.max = String(field.sliderMax ?? max);
       slider.step = control.step;
       slider.value = control.value;
       slider.setAttribute('aria-label', field.label + ' slider');
       control.setAttribute('aria-label', field.label);
 
       slider.addEventListener('input', () => {
+        if (!slider) return;
         control.value = slider.value;
         values[key] = control.valueAsNumber;
         onChange(key);
@@ -466,19 +580,20 @@ function renderFields(definitions, values, onChange, visible = () => true) {
     }
 
     control.addEventListener('change', () => {
+      /** @type {string | number | boolean} */
       let value = control.value;
-      if (control.type === 'checkbox') value = control.checked;
-      if (control.type === 'number') {
-        value = Number.isFinite(control.valueAsNumber) ? Math.round(control.valueAsNumber) : values[key];
-        value = Math.min(field.max, Math.max(field.min, value));
-        control.value = value;
-        if (slider) slider.value = value;
+      if (control instanceof HTMLInputElement && control.type === 'checkbox') value = control.checked;
+      if (control instanceof HTMLInputElement && control.type === 'number' && min !== undefined && max !== undefined) {
+        const number = Number.isFinite(control.valueAsNumber) ? Math.round(control.valueAsNumber) : Number(values[key]);
+        value = Math.min(max, Math.max(min, number));
+        control.value = String(value);
+        if (slider) slider.value = String(value);
       }
       values[key] = value;
       onChange(key);
     });
     if (slider) {
-      if (key === 'opacity') {
+      if (key === 'opacity' && control instanceof HTMLInputElement) {
         opacityControl = control;
         opacitySlider = slider;
       }
@@ -492,19 +607,29 @@ function renderFields(definitions, values, onChange, visible = () => true) {
   return fields;
 }
 
+/**
+ * @param {DocumentFragment} fields
+ * @param {Settings} settings
+ * @param {string} widthKey
+ * @param {string} heightKey
+ * @param {string} lockKey
+ * @param {string} label
+ */
 function linkResizeBounds(fields, settings, widthKey, heightKey, lockKey, label) {
   const width = fields.querySelector('[data-setting="' + widthKey + '"]');
   const height = fields.querySelector('[data-setting="' + heightKey + '"]');
+  if (!(width instanceof HTMLInputElement) || !(height instanceof HTMLInputElement)) return () => {};
   const widthField = width.closest('.field');
   const heightField = height.closest('.field');
-  const widthSlider = widthField.querySelector('[type="range"]');
-  const heightSlider = heightField.querySelector('[type="range"]');
+  if (!widthField || !heightField) return () => {};
+  const widthSlider = /** @type {HTMLInputElement | null} */ (widthField.querySelector('[type="range"]'));
+  const heightSlider = /** @type {HTMLInputElement | null} */ (heightField.querySelector('[type="range"]'));
   const row = element('div', 'resize-bounds');
-  let ratio = settings[widthKey] / settings[heightKey];
+  let ratio = Number(settings[widthKey]) / Number(settings[heightKey]);
 
   const lock = button('', () => {
     settings[lockKey] = !settings[lockKey];
-    ratio = settings[widthKey] / settings[heightKey];
+    ratio = Number(settings[widthKey]) / Number(settings[heightKey]);
     showLock();
     persist();
   }, 'resize-lock');
@@ -520,21 +645,25 @@ function linkResizeBounds(fields, settings, widthKey, heightKey, lockKey, label)
   widthField.before(row);
   row.append(widthField, heightField, lock);
 
-  return (key) => {
+  return (/** @type {string} */ key) => {
     if (!settings[lockKey] || (key !== widthKey && key !== heightKey)) return;
     const minWidth = Math.max(Number(width.min), Number(height.min) * ratio);
     const maxWidth = Math.min(Number(width.max), Number(height.max) * ratio);
-    const requestedWidth = key === widthKey ? settings[widthKey] : settings[heightKey] * ratio;
+    const requestedWidth = key === widthKey ? Number(settings[widthKey]) : Number(settings[heightKey]) * ratio;
     const linkedWidth = Math.min(maxWidth, Math.max(minWidth, requestedWidth));
     settings[widthKey] = Math.round(linkedWidth);
     settings[heightKey] = Math.round(linkedWidth / ratio);
-    width.value = settings[widthKey];
-    height.value = settings[heightKey];
+    width.value = String(settings[widthKey]);
+    height.value = String(settings[heightKey]);
     if (widthSlider) widthSlider.value = width.value;
     if (heightSlider) heightSlider.value = height.value;
   };
 }
 
+/**
+ * @param {string} id
+ * @param {number} target
+ */
 function moveStep(id, target) {
   const index = recipe.steps.findIndex(step => step.id === id);
   if (index < 0 || index === target || target < 0 || target >= recipe.steps.length) return;
@@ -554,20 +683,24 @@ function renderRecipe() {
 
   const placeholder = element('li', 'step-placeholder');
   placeholder.setAttribute('aria-hidden', 'true');
+  /** @type {number | undefined} */
   let draggedIndex;
+  /** @type {number | undefined} */
   let dropIndex;
 
   list.ondragleave = (event) => {
-    if (!list.contains(event.relatedTarget)) placeholder.remove();
+    if (!(event.relatedTarget instanceof Node) || !list.contains(event.relatedTarget)) placeholder.remove();
   };
   placeholder.addEventListener('dragover', (event) => {
+    if (!event.dataTransfer) return;
     event.preventDefault();
     event.dataTransfer.dropEffect = 'move';
   });
   placeholder.addEventListener('drop', (event) => {
     event.preventDefault();
     placeholder.remove();
-    moveStep(event.dataTransfer.getData('application/x-imagechef-step'), dropIndex);
+    const id = event.dataTransfer?.getData('application/x-imagechef-step');
+    if (id && dropIndex !== undefined) moveStep(id, dropIndex);
   });
 
   for (const [index, step] of recipe.steps.entries()) {
@@ -579,6 +712,7 @@ function renderRecipe() {
     handle.draggable = true;
     handle.setAttribute('aria-hidden', 'true');
     handle.addEventListener('dragstart', (event) => {
+      if (!event.dataTransfer) return;
       event.dataTransfer.setData('application/x-imagechef-step', step.id);
       event.dataTransfer.effectAllowed = 'move';
       draggedIndex = index;
@@ -589,7 +723,7 @@ function renderRecipe() {
       placeholder.remove();
     });
     item.addEventListener('dragover', (event) => {
-      if (draggedIndex === undefined || !event.dataTransfer.types.includes('application/x-imagechef-step')) return;
+      if (draggedIndex === undefined || !event.dataTransfer?.types.includes('application/x-imagechef-step')) return;
       event.preventDefault();
       event.dataTransfer.dropEffect = 'move';
       if (index === draggedIndex) {
@@ -601,7 +735,7 @@ function renderRecipe() {
       }
     });
     item.addEventListener('drop', (event) => {
-      const id = event.dataTransfer.getData('application/x-imagechef-step');
+      const id = event.dataTransfer?.getData('application/x-imagechef-step');
       if (!id) return;
       event.preventDefault();
       placeholder.remove();
@@ -616,7 +750,10 @@ function renderRecipe() {
       step.enabled = !step.enabled;
       renderRecipe();
       recipeChanged();
-      byId('steps').children[index].querySelector('[data-action="toggle"]').focus();
+      const restoredToggle = /** @type {HTMLButtonElement} */ (
+        byId('steps').children[index].querySelector('[data-action="toggle"]')
+      );
+      restoredToggle.focus();
     });
     toggle.dataset.action = 'toggle';
     toggle.setAttribute('aria-pressed', String(step.enabled));
@@ -643,7 +780,8 @@ function renderRecipe() {
       const drawSettings = () => {
         const usesPercentage = step.settings.units === 'percentage';
         const canLimit = usesPercentage && step.settings.mode === 'fit';
-        const showPixels = !usesPercentage || (canLimit && step.settings.limitOutputSize);
+        const showPixels = !usesPercentage || (canLimit && Boolean(step.settings.limitOutputSize));
+        /** @type {((key: string) => void)[]} */
         const linkedFields = [];
         const fields = renderFields(operation.fields, step.settings, (key) => {
           for (const updateBounds of linkedFields) updateBounds(key);
@@ -651,7 +789,7 @@ function renderRecipe() {
           if (key === 'mode' || key === 'units' || key === 'limitOutputSize'
             || (step.type === 'posterize' && (key === 'palette' || key === 'dithering'))) {
             drawSettings();
-            settings.querySelector('[data-setting="' + key + '"]').focus();
+            /** @type {HTMLElement} */ (settings.querySelector('[data-setting="' + key + '"]')).focus();
           }
           recipeChanged();
         }, (key) => {
@@ -710,6 +848,12 @@ function renderRecipe() {
   updatePreviewOptions();
 }
 
+/**
+ * @param {string} title
+ * @param {string} message
+ * @param {string} actionLabel
+ * @param {() => void} action
+ */
 function confirmRemoval(title, message, actionLabel, action) {
   const dialog = byId('removal-dialog');
   const confirmButton = byId('confirm-removal');
@@ -723,6 +867,7 @@ function confirmRemoval(title, message, actionLabel, action) {
   dialog.showModal();
 }
 
+/** @param {RecipeStep} step */
 function confirmStepRemoval(step) {
   const message = 'Remove the ' + operations[step.type].name + ' step from this recipe?';
   confirmRemoval('Remove step?', message, 'Remove', () => {
@@ -734,8 +879,10 @@ function confirmStepRemoval(step) {
     renderRecipe();
     recipeChanged();
 
-    (byId('steps').children[Math.min(index, recipe.steps.length - 1)]?.querySelector('button:not(:disabled)')
-      ?? byId('add-step'))?.focus();
+    const nextToggle = /** @type {HTMLButtonElement} */ (
+      byId('steps').children[Math.min(index, recipe.steps.length - 1)]?.querySelector('button:not(:disabled)')
+    );
+    (nextToggle ?? byId('add-step'))?.focus();
   });
 }
 
@@ -744,12 +891,13 @@ function renderExportSettings() {
   settings.replaceChildren(renderFields(exportFields, recipe.export, (key) => {
     if (['format', 'webpMode', 'webpGoal', 'jpegGoal', 'pngFlatten', 'webpAutoFilter', 'webpAlphaCompression'].includes(key)) {
       renderExportSettings();
-      settings.querySelector('[data-setting="' + key + '"]').focus();
+      /** @type {HTMLElement} */ (settings.querySelector('[data-setting="' + key + '"]')).focus();
     }
     recipeChanged();
   }, key => exportFieldVisible(key, recipe.export)));
 }
 
+/** @returns {Recipe} */
 function snapshotRecipe() {
   return {
     ...recipe,
@@ -761,6 +909,7 @@ function snapshotRecipe() {
 function recipeChanged() {
   persist();
   for (const input of inputs) input.resultStatus = null;
+  batchExport.recipeChanged(recipe.steps);
   renderInputs();
   schedulePreview();
 }
@@ -780,6 +929,7 @@ function updatePreviewOptions() {
   updateStepPreviewButtons();
 }
 
+/** @param {string} stage */
 function setPreview(stage) {
   previewStage = stage;
   selectedPart = 0;
@@ -790,18 +940,19 @@ function setPreview(stage) {
 }
 
 function updateStepPreviewButtons() {
-  for (const control of byId('steps').querySelectorAll('[data-preview-step]')) {
+  for (const control of /** @type {NodeListOf<HTMLButtonElement>} */ (byId('steps').querySelectorAll('[data-preview-step]'))) {
     control.setAttribute('aria-pressed', String(control.dataset.previewStep === previewStage));
   }
 }
 
 function renderInputs() {
-  byId('export').disabled = !inputs.length || Boolean(exportController);
-  const draw = byId('steps').querySelector('.draw-selections');
+  batchExport.updateAvailability();
+  const draw = /** @type {HTMLButtonElement} */ (byId('steps').querySelector('.draw-selections'));
   if (draw) draw.disabled = !selectedInput || Boolean(selectedInput.error);
   const list = byId('input-list');
-  const focused = list.contains(document.activeElement)
-    ? { id: document.activeElement.closest('.input-row')?.dataset.id, action: document.activeElement.dataset.action }
+  const active = /** @type {HTMLElement} */ (document.activeElement);
+  const focused = list.contains(active)
+    ? { id: /** @type {HTMLElement} */ (active.closest('.input-row'))?.dataset.id, action: active.dataset.action }
     : null;
   list.replaceChildren();
   for (const input of inputs) {
@@ -827,7 +978,7 @@ function renderInputs() {
     }
     const remove = button('×', () => {
       closeInputs([input]);
-      const focusedTab = list.querySelector('[aria-current="true"]');
+      const focusedTab = /** @type {HTMLButtonElement} */ (list.querySelector('[aria-current="true"]'));
       (focusedTab ?? byId('open-images')).focus();
     });
     remove.dataset.action = 'remove';
@@ -835,24 +986,27 @@ function renderInputs() {
     row.append(remove);
     list.append(row);
     if (focused?.id === input.id) {
-      (row.querySelector('[data-action="' + focused.action + '"]') ?? choose).focus();
+      const target = /** @type {HTMLButtonElement | null} */ (row.querySelector('[data-action="' + focused.action + '"]'));
+      (target ?? choose).focus();
     }
   }
 }
 
+/** @param {ImageInput[]} closed */
 function closeInputs(closed) {
   if (!closed.length) return;
-  const selectedIndex = inputs.indexOf(selectedInput);
+  const selectedIndex = selectedInput ? inputs.indexOf(selectedInput) : -1;
   const closedSet = new Set(closed);
   const next = inputs.slice(selectedIndex + 1).find(input => !closedSet.has(input))
     ?? inputs.slice(0, selectedIndex).findLast(input => !closedSet.has(input));
   for (let index = inputs.length - 1; index >= 0; index--) {
     if (closedSet.has(inputs[index])) inputs.splice(index, 1);
   }
-  if (closedSet.has(selectedInput)) chooseInput(next);
+  if (selectedInput && closedSet.has(selectedInput)) chooseInput(next);
   else renderInputs();
 }
 
+/** @param {ImageInput | undefined} input */
 function chooseInput(input) {
   selectedInput = input;
   selectedPart = 0;
@@ -862,20 +1016,15 @@ function chooseInput(input) {
   schedulePreview();
 }
 
+/** @param {File[]} files */
 async function addFiles(files) {
   if (!files.length) return;
+  /** @type {ImageInput[]} */
   const added = files.map(file => ({ id: nextId(), file, selections: new Map() }));
   inputs.push(...added);
   if (!selectedInput) chooseInput(added[0]);
   else renderInputs();
-  if (autoDownload) {
-    const extraction = extractionStep();
-    if (extraction) {
-      for (const input of added) input.autoExportOnSelection = extraction.id;
-    } else {
-      queueAutoExport(added);
-    }
-  }
+  batchExport.imagesAdded(added);
   for (const input of added) {
     input.animated = await isAnimated(input.file).catch(() => false);
   }
@@ -915,20 +1064,32 @@ function renderEmptyPreview() {
   stage.append(empty);
 }
 
+/** @param {ImageIssue} issue */
 function issueText(issue) {
   return (issue.part ? 'Part ' + issue.part + ' · ' : '') + operations[issue.type].name + ' — ' + issue.message;
 }
 
+/**
+ * @param {ImageBitmap} image
+ * @param {number} maxWidth
+ * @param {number} maxHeight
+ */
 function previewThumbnail(image, maxWidth, maxHeight) {
   const scale = Math.min(maxWidth / image.width, maxHeight / image.height);
   const width = Math.max(1, Math.round(image.width * scale));
   const height = Math.max(1, Math.round(image.height * scale));
-  const thumbnail = canvas(width, height);
+  const thumbnail = /** @type {HTMLCanvasElement} */ (canvas(width, height));
   thumbnail.classList.add('checker');
-  thumbnail.getContext('2d').drawImage(image, 0, 0, width, height);
+  context(thumbnail).drawImage(image, 0, 0, width, height);
   return thumbnail;
 }
 
+/**
+ * @param {string} label
+ * @param {string} className
+ * @param {ImageBitmap} image
+ * @param {(event: MouseEvent) => void} select
+ */
 function comparisonLabel(label, className, image, select) {
   const card = button('', select, 'comparison-label ' + className);
   card.setAttribute('aria-label', 'View full ' + label.toLowerCase() + ' image');
@@ -938,56 +1099,69 @@ function comparisonLabel(label, className, image, select) {
   return card;
 }
 
+/**
+ * @param {ImageBitmap | undefined} original
+ * @param {PreviewPart} item
+ * @param {string} stageName
+ * @param {boolean} compare
+ */
 function showPreviewCanvas(original, item, stageName, compare) {
   const frame = element('div', 'comparison');
   const stage = byId('preview-stage');
+  /** @param {ImageBitmap | null} [image] */
   const setFrameSize = (image) => {
-    const width = image?.width ?? Math.max(original.width, item.image.width);
-    const height = image?.height ?? Math.max(original.height, item.image.height);
+    const width = image?.width ?? Math.max(original?.width ?? 0, item.image.width);
+    const height = image?.height ?? Math.max(original?.height ?? 0, item.image.height);
     frame.style.setProperty('--image-width', width + 'px');
     frame.style.setProperty('--image-height', height + 'px');
   };
   setFrameSize(compare ? null : item.image);
 
+  /**
+   * @param {ImageBitmap} bitmap
+   * @param {string} label
+   * @param {string} side
+   */
   const addImage = (bitmap, label, side) => {
     const layer = element('div', 'comparison-layer ' + side);
-    const image = canvas(bitmap.width, bitmap.height);
-    image.getContext('2d').drawImage(bitmap, 0, 0);
+    const image = /** @type {HTMLCanvasElement} */ (canvas(bitmap.width, bitmap.height));
+    context(image).drawImage(bitmap, 0, 0);
     image.classList.add('checker');
     image.setAttribute('role', 'img');
     image.setAttribute('aria-label', label);
     image.style.setProperty('--canvas-width', image.width + 'px');
-    image.style.setProperty('--canvas-ratio', image.width / image.height);
+    image.style.setProperty('--canvas-ratio', String(image.width / image.height));
     layer.append(image);
     frame.append(layer);
   };
 
   const outputLabel = stageName + (item.part ? ' part ' + item.part : '');
-  if (compare && original !== item.image) {
+  if (compare && original && original !== item.image) {
     addImage(original, 'Original', 'before');
     addImage(item.image, outputLabel, 'after');
   } else {
     addImage(item.image, outputLabel, '');
   }
-  if (compare) {
+  if (compare && original) {
     const line = element('div', 'comparison-line');
     line.setAttribute('aria-hidden', 'true');
     line.append(element('span', '', '‹ ›'));
     const split = element('input', 'comparison-range');
     split.type = 'range';
-    split.min = 0;
-    split.max = 100;
-    split.value = 50;
+    split.min = '0';
+    split.max = '100';
+    split.value = '50';
     split.setAttribute('aria-label', 'Original and processed comparison split');
     const updateSplit = () => frame.style.setProperty('--split', split.value + '%');
     split.addEventListener('input', updateSplit);
     split.addEventListener('pointermove', (event) => {
       if (event.pointerType !== 'mouse') return;
       const bounds = frame.getBoundingClientRect();
-      split.value = (event.clientX - bounds.left) / bounds.width * 100;
+      split.value = String((event.clientX - bounds.left) / bounds.width * 100);
       updateSplit();
     });
 
+    /** @type {HTMLButtonElement | undefined} */
     let activeThumbnail;
     const soloControls = element('div', 'comparison-controls');
     const soloLabel = element('span', '');
@@ -995,9 +1169,10 @@ function showPreviewCanvas(original, item, stageName, compare) {
       soloPreviewSide = undefined;
       delete frame.dataset.solo;
       setFrameSize();
-      activeThumbnail.focus({ preventScroll: true });
+      activeThumbnail?.focus({ preventScroll: true });
     });
     soloControls.append(soloLabel, back);
+    /** @param {string} side @param {string} label @param {ImageBitmap} image @param {HTMLButtonElement} control */
     const showFull = (side, label, image, control) => {
       soloPreviewSide = side;
       activeThumbnail = control;
@@ -1005,7 +1180,9 @@ function showPreviewCanvas(original, item, stageName, compare) {
       frame.dataset.solo = side;
       setFrameSize(image);
     };
+    /** @param {string} side @param {string} label @param {ImageBitmap} image @param {MouseEvent} event */
     const selectFull = (side, label, image, event) => {
+      if (!(event.currentTarget instanceof HTMLButtonElement)) return;
       showFull(side, label, image, event.currentTarget);
       stage.scrollTo(0, 0);
       back.focus({ preventScroll: true });
@@ -1031,12 +1208,18 @@ function showPreviewCanvas(original, item, stageName, compare) {
   return frame;
 }
 
+/**
+ * @param {PreviewResult} result
+ * @param {ImageInput} input
+ * @param {string} view
+ * @param {Recipe['export']} exportSettings
+ */
 function renderPreview(result, input, view, exportSettings) {
   const stage = resetStage();
   displayedPreview = result;
   stage.setAttribute('aria-busy', 'false');
   const details = byId('preview-details');
-  const extractionRequired = ['Needs selections', 'Review selections', 'Skipped'].includes(result.status);
+  const extractionRequired = ['Needs selections', 'Review selections', 'Skipped'].includes(result.status ?? '');
   if (!result.outputs.length) {
     const empty = element('div', 'empty-preview');
     empty.append(element('strong', '', result.status ?? result.issues[0]?.message ?? 'No result for this image'));
@@ -1050,6 +1233,7 @@ function renderPreview(result, input, view, exportSettings) {
   const stageName = byId('preview-view').selectedOptions[0]?.textContent ?? 'Preview';
   const thumbnails = byId('preview-results');
 
+  /** @param {number} index */
   const show = (index) => {
     selectedPart = index;
     const item = outputs[index];
@@ -1074,7 +1258,7 @@ function renderPreview(result, input, view, exportSettings) {
             closeInputs([input]);
           }
         } catch (error) {
-          notify(error.message);
+          notify((error instanceof Error ? error.message : String(error)));
         }
       }));
     }
@@ -1095,7 +1279,12 @@ function renderPreview(result, input, view, exportSettings) {
   show(selectedPart);
 }
 
+/**
+ * @param {ImageInput | undefined} input
+ * @param {AbortSignal} signal
+ */
 async function updatePreview(input, signal) {
+  if (!input) return;
   const view = previewStage;
   const { steps, export: exportSettings } = snapshotRecipe();
   try {
@@ -1117,20 +1306,30 @@ async function updatePreview(input, signal) {
     renderPreview(result, input, view, exportSettings);
   } catch (error) {
     if (signal.aborted) return;
-    renderPreview({ outputs: [], issues: [], status: error.message }, input, view, exportSettings);
+    renderPreview({ outputs: [], issues: [], status: (error instanceof Error ? error.message : String(error)) }, input, view, exportSettings);
   }
   renderInputs();
 }
 
+/**
+ * @template {PreviewJob | ExportJob} Job
+ * @param {ImageInput} input
+ * @param {Job} job
+ * @param {AbortSignal} [signal]
+ * @returns {Promise<ImageResults[Job['kind']]>}
+ */
 async function processInput(input, job, signal) {
   try {
-    return await processImage({ ...job, file: input.file }, signal);
+    const result = await processImage({ ...job, file: input.file }, signal);
+    // Adding the source file preserves the job kind and its result type.
+    return /** @type {ImageResults[Job['kind']]} */ (result);
   } catch (error) {
-    if (error.sourceError && !signal?.aborted) input.error = error.message;
+    if (error instanceof Error && 'sourceError' in error && error.sourceError && !signal?.aborted) input.error = error.message;
     throw error;
   }
 }
 
+/** @param {ImageInput | undefined} input */
 async function startExtraction(input) {
   const step = extractionStep();
   if (!input || !step || openingEditor) return;
@@ -1147,6 +1346,7 @@ async function startExtraction(input) {
     if (!inputs.includes(input) || currentStep?.id !== step.id || extractionKey(recipe.steps, step.id) !== key) return;
     if (!result.outputs.length) throw new Error(result.issues.map(issueText).join(' · ') || 'No image reached extraction.');
     openSelectionEditor({
+      autoExportLabel: batchExport.selectionExportLabel(input),
       image: result.outputs[0].image,
       name: input.file.name,
       shapes: existing?.shapes ?? [],
@@ -1154,10 +1354,7 @@ async function startExtraction(input) {
       commit: ({ shapes, skipped, next }) => {
         input.selections.set(step.id, { shapes, skipped, key });
         recipeChanged();
-        if (!skipped && input.autoExportOnSelection === step.id) {
-          delete input.autoExportOnSelection;
-          queueAutoExport([input]);
-        }
+        batchExport.selectionSaved(input, skipped);
         if (next) {
           const index = inputs.indexOf(input);
           const candidates = [...inputs.slice(index + 1), ...inputs.slice(0, index)];
@@ -1169,7 +1366,7 @@ async function startExtraction(input) {
     });
     result = undefined; // The selection editor owns the bitmap until its dialog closes.
   } catch (error) {
-    notify(error.message);
+    notify((error instanceof Error ? error.message : String(error)));
     renderInputs();
   } finally {
     releaseImages(result);
@@ -1177,144 +1374,14 @@ async function startExtraction(input) {
   }
 }
 
-function setBatchFeedback(message) {
-  byId('batch-feedback').textContent = message;
-}
-
-function startExportProgress(total) {
-  const controller = new AbortController();
-  exportController = controller;
-  byId('export-progress').max = total;
-  byId('export-progress').value = 0;
-  byId('progress-wrap').hidden = false;
-  byId('export').disabled = true;
-  return controller;
-}
-
-function finishExportProgress() {
-  exportController = null;
-  byId('progress-wrap').hidden = true;
-  renderInputs();
-  runNextAutoExport();
-}
-
-function queueAutoExport(added) {
-  autoExportQueue.push({
-    batch: added.map(input => ({ input, selections: structuredClone(input.selections) })),
-    snapshot: snapshotRecipe(),
-  });
-  runNextAutoExport();
-}
-
-function runNextAutoExport() {
-  if (exportController || byId('export-dialog').open) return;
-  while (autoExportQueue.length) {
-    const { batch, snapshot } = autoExportQueue.shift();
-    const remaining = batch.filter(({ input }) => inputs.includes(input));
-    if (remaining.length) {
-      void exportBatch(remaining, snapshot, { automatic: true });
-      return;
-    }
-  }
-}
-
-async function exportBatch(batch, snapshot, { automatic = false } = {}) {
-  const controller = startExportProgress(batch.length);
-  const { signal } = controller;
-  const ready = [];
-  const issues = [];
-  const reserved = new Set();
-  const completed = [];
-  try {
-    for (const [index, { input, selections }] of batch.entries()) {
-      signal.throwIfAborted();
-      setBatchFeedback('Processing ' + (index + 1) + ' of ' + batch.length + ' · ' + input.file.name);
-      const issueCount = issues.length;
-      const outputCount = ready.length;
-      const prefix = input.file.name + ' — ';
-      try {
-        const extraction = snapshot.steps.find(step => step.enabled && step.type === 'extract');
-        const status = extraction && selectionStatus(selections.get(extraction.id), snapshot.steps, extraction.id);
-        if (status === 'Skipped') {
-          issues.push(prefix + status);
-          continue;
-        }
-        const result = await processInput(input, {
-          kind: 'export', steps: snapshot.steps, selections, exportSettings: snapshot.export,
-        }, signal);
-        if (result.status) issues.push(prefix + result.status);
-        for (const issue of result.issues) issues.push(prefix + issueText(issue));
-        for (const { part, blob, error } of result.outputs) {
-          if (error !== undefined) issues.push(prefix + (part ? 'Part ' + part + ' · ' : '') + error);
-          else ready.push({ blob, name: outputName(input.file.name, part, snapshot.export.format, reserved) });
-        }
-        if (snapshot.export.closeAfterExport && ready.length > outputCount && issues.length === issueCount) {
-          completed.push(input);
-        }
-      } catch (error) {
-        signal.throwIfAborted();
-        issues.push(prefix + error.message);
-      } finally {
-        byId('export-progress').value = index + 1;
-      }
-    }
-    signal.throwIfAborted();
-    if (automatic) {
-      if (issues.length) {
-        const issueList = byId('auto-export-issues');
-        issueList.append(...issues.map(issue => element('li', '', issue)));
-        issueList.parentElement.hidden = false;
-        issueList.parentElement.open = true;
-      }
-      if (ready.length) await deliver(ready, snapshot.name, signal, completed);
-      else setBatchFeedback('No images are ready to export.');
-    } else if (issues.length) {
-      showExportSummary(ready, issues, snapshot.name, completed);
-    } else {
-      await deliver(ready, snapshot.name, signal, completed);
-    }
-  } catch (error) {
-    setBatchFeedback(signal.aborted ? 'Export cancelled.' : error.message);
-  } finally {
-    finishExportProgress();
-  }
-}
-
-function showExportSummary(files, issues, name, completed) {
-  pendingExport = { files, name, completed };
-  byId('export-summary').textContent = files.length
-    ? files.length + ' ready · ' + issues.length + ' skipped or incomplete'
-    : 'No images are ready to export.';
-  byId('included-files').replaceChildren(...files.map(file => element('li', '', file.name)));
-  byId('export-issues').replaceChildren(...issues.map(issue => element('li', '', issue)));
-  byId('download-ready').disabled = !files.length;
-  byId('download-ready').hidden = !files.length;
-  byId('dismiss-ready').textContent = files.length ? 'Cancel' : 'Close';
-  byId('export-dialog').showModal();
-  setBatchFeedback(byId('export-summary').textContent);
-}
-
-async function deliver(files, name, signal, completed) {
-  signal.throwIfAborted();
-  if (files.length === 1) {
-    download(files[0].blob, files[0].name);
-  } else {
-    setBatchFeedback('Preparing ZIP…');
-    const zip = await makeZip(files, signal);
-    signal.throwIfAborted();
-    download(zip, safeName(name.trim() || 'ImageChef') + '.zip');
-  }
-  closeInputs(completed);
-  setBatchFeedback('Exported ' + files.length + (files.length === 1 ? ' image.' : ' images.'));
-}
-
 byId('blank-recipe').onclick = () => replaceRecipe(makeRecipe());
 byId('recipe-search').oninput = () => {
   renderRecipeLibrary();
-  byId('saved-recipes').parentElement.scrollTop = 0;
+  const list = byId('saved-recipes').parentElement;
+  if (list) list.scrollTop = 0;
 };
 byId('recipe-search').onkeydown = event => {
-  clearSearchOnEscape(event, event.currentTarget);
+  clearSearchOnEscape(event, byId('recipe-search'));
   navigateSearchResults(event, byId('recipe-library'), '.preset');
 };
 byId('undo-recipe').onclick = () => {
@@ -1332,18 +1399,19 @@ byId('undo-recipe').onclick = () => {
   recipeChanged();
   byId('recipe-name').focus();
 };
-byId('recipe-name').oninput = (event) => {
-  recipe.name = event.target.value;
+byId('recipe-name').oninput = () => {
+  recipe.name = byId('recipe-name').value;
   persist();
 };
-byId('recipe-description').oninput = (event) => {
-  recipe.description = event.target.value;
+byId('recipe-description').oninput = () => {
+  recipe.description = byId('recipe-description').value;
   persist();
 };
 byId('import-recipe').onclick = () => byId('recipe-file').click();
-byId('recipe-file').onchange = async (event) => {
-  const file = event.target.files[0];
-  event.target.value = '';
+byId('recipe-file').onchange = async () => {
+  const input = byId('recipe-file');
+  const file = input.files?.[0];
+  input.value = '';
   if (!file) return;
   try {
     const next = parseRecipe(await file.text());
@@ -1355,7 +1423,7 @@ byId('recipe-file').onchange = async (event) => {
       notify('Recipe imported for this session. Could not save it to browser storage.');
     }
   } catch (error) {
-    notify('Recipe import failed. ' + error.message);
+    notify('Recipe import failed. ' + (error instanceof Error ? error.message : String(error)));
   }
 };
 byId('export-recipe').onclick = () => {
@@ -1373,26 +1441,12 @@ byId('save-recipe').onclick = async () => {
   }
 };
 byId('open-images').onclick = () => byId('files').click();
-byId('files').onchange = (event) => {
-  void addFiles([...event.target.files]);
-  event.target.value = '';
+byId('files').onchange = () => {
+  const input = byId('files');
+  void addFiles([...(input.files ?? [])]);
+  input.value = '';
 };
-byId('preview-view').onchange = (event) => setPreview(event.target.value);
-byId('auto-download').checked = autoDownload;
-byId('auto-download').onchange = (event) => {
-  autoDownload = event.target.checked;
-  if (!autoDownload) {
-    autoExportQueue.length = 0;
-    for (const input of inputs) delete input.autoExportOnSelection;
-  }
-  persist();
-};
-byId('export').onclick = () => {
-  if (!inputs.length || exportController) return;
-  const batch = inputs.map(input => ({ input, selections: structuredClone(input.selections) }));
-  void exportBatch(batch, snapshotRecipe());
-};
-byId('cancel-export').onclick = () => exportController?.abort();
+byId('preview-view').onchange = () => setPreview(byId('preview-view').value);
 byId('add-step').onclick = () => {
   byId('step-search').value = '';
   renderLibrary();
@@ -1415,24 +1469,6 @@ byId('add-step-dialog').addEventListener('keydown', event => {
   clearSearchOnEscape(event, byId('step-search'));
 });
 byId('cancel-add-step').onclick = () => byId('add-step-dialog').close();
-byId('dismiss-ready').onclick = () => byId('export-dialog').close();
-byId('export-dialog').addEventListener('close', () => {
-  pendingExport = null;
-  runNextAutoExport();
-});
-byId('download-ready').onclick = async () => {
-  const { files, name, completed } = pendingExport;
-  byId('export-dialog').close();
-  const controller = startExportProgress(1);
-  try {
-    await deliver(files, name, controller.signal, completed);
-  } catch (error) {
-    setBatchFeedback(controller.signal.aborted ? 'Export cancelled.' : error.message);
-  } finally {
-    finishExportProgress();
-  }
-};
-
 const dropOverlay = byId('drop-overlay');
 let fileDragDepth = 0;
 
@@ -1442,13 +1478,13 @@ function clearDropOverlay() {
 }
 
 window.addEventListener('dragenter', (event) => {
-  if (!event.dataTransfer.types.includes('Files')) return;
+  if (!event.dataTransfer?.types.includes('Files')) return;
   event.preventDefault();
   fileDragDepth++;
   dropOverlay.hidden = false;
 });
 window.addEventListener('dragover', (event) => {
-  if (!event.dataTransfer.types.includes('Files')) return;
+  if (!event.dataTransfer?.types.includes('Files')) return;
   event.preventDefault();
   event.dataTransfer.dropEffect = 'copy';
 });
@@ -1459,15 +1495,16 @@ window.addEventListener('dragleave', (event) => {
       || event.clientX >= window.innerWidth || event.clientY >= window.innerHeight) clearDropOverlay();
 });
 window.addEventListener('drop', (event) => {
-  if (!event.dataTransfer.types.includes('Files')) return;
+  if (!event.dataTransfer?.types.includes('Files')) return;
   event.preventDefault();
   clearDropOverlay();
   void addFiles([...event.dataTransfer.files]);
 });
 
-const workspace = document.querySelector('.workspace');
-const drawerButtons = [...document.querySelectorAll('.drawer-button')];
+const workspace = /** @type {HTMLElement} */ (document.querySelector('.workspace'));
+const drawerButtons = /** @type {NodeListOf<HTMLButtonElement>} */ (document.querySelectorAll('.drawer-button'));
 
+/** @param {string} panelId */
 function setDrawer(panelId, returnFocus = false) {
   const previous = workspace.dataset.drawer;
   workspace.dataset.drawer = panelId;
@@ -1475,13 +1512,13 @@ function setDrawer(panelId, returnFocus = false) {
   for (const control of drawerButtons) {
     const panel = control.getAttribute('aria-controls');
     control.setAttribute('aria-expanded', String(panel === panelId));
-    if (panel === panelId) byId(panel).querySelector('button:not([hidden]), input')?.focus();
+    if (panel === panelId) /** @type {HTMLElement} */ (byId(panel).querySelector('button:not([hidden]), input'))?.focus();
     else if (returnFocus && panel === previous) control.focus();
   }
 }
 
 for (const control of drawerButtons) {
-  control.onclick = () => setDrawer(control.getAttribute('aria-controls'));
+  control.onclick = () => setDrawer(control.getAttribute('aria-controls') ?? '');
 }
 byId('drawer-shade').onclick = () => setDrawer('', true);
 matchMedia('(max-width: 760px)').addEventListener('change', () => setDrawer(''));

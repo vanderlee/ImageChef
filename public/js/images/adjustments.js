@@ -1,9 +1,18 @@
 import { brightness, context, editPixels, readPixels, renderBlur, rgb } from './canvas.js';
 import { posterize } from './posterize.js';
 
+/**
+ * @param {number} value
+ * @param {number} min
+ * @param {number} max
+ */
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 const hueChannelOffsets = [0, 8, 4];
 
+/**
+ * @param {import('./canvas.js').Surface} image
+ * @param {(value: number) => number} map
+ */
 function mapChannels(image, map) {
   const lookup = Uint8ClampedArray.from({ length: 256 }, (_, value) => map(value));
   return editPixels(image, pixels => {
@@ -15,6 +24,10 @@ function mapChannels(image, map) {
   });
 }
 
+/**
+ * @param {import('./canvas.js').Surface} image
+ * @param {{hue: number, saturation: number}} settings
+ */
 function hueSaturation(image, { hue, saturation }) {
   if (!hue && !saturation) return image;
 
@@ -43,6 +56,10 @@ function hueSaturation(image, { hue, saturation }) {
   });
 }
 
+/**
+ * @param {import('./canvas.js').Surface} image
+ * @param {{scale: number, ratio: number}} settings
+ */
 function pixelize(image, { scale, ratio }) {
   const { width, height } = image;
   const blockWidth = Math.max(1, Math.round(scale * ratio / 100));
@@ -86,6 +103,10 @@ function pixelize(image, { scale, ratio }) {
 
 export const adjustments = {
   hueSaturation,
+  /**
+   * @param {import('./canvas.js').Surface} image
+   * @param {{brightness: number, amount: number}} settings
+   */
   contrast(image, { brightness, amount }) {
     if (!brightness && !amount) return image;
 
@@ -98,12 +119,20 @@ export const adjustments = {
       return contrasted + (brightnessTarget - contrasted) * brightnessWeight;
     });
   },
+  /**
+   * @param {import('./canvas.js').Surface} image
+   * @param {{black: number, white: number, gamma: number}} settings
+   */
   levels(image, { black, white, gamma }) {
     if (white <= black) throw new Error('White point must be higher than black point.');
     if (black === 0 && white === 255 && gamma === 100) return image;
 
     return mapChannels(image, value => 255 * clamp((value - black) / (white - black), 0, 1) ** (100 / gamma));
   },
+  /**
+   * @param {import('./canvas.js').Surface} image
+   * @param {{dark: string, light: string}} settings
+   */
   gradientMap(image, { dark, light }) {
     const shadows = rgb(dark);
     const highlights = rgb(light);
@@ -116,6 +145,10 @@ export const adjustments = {
       }
     });
   },
+  /**
+   * @param {import('./canvas.js').Surface} image
+   * @param {{cutoff: number}} settings
+   */
   threshold(image, { cutoff }) {
     return editPixels(image, pixels => {
       for (let index = 0; index < pixels.length; index += 4) {
@@ -125,9 +158,17 @@ export const adjustments = {
     });
   },
   posterize,
+  /**
+   * @param {import('./canvas.js').Surface} image
+   * @param {{radius: number}} settings
+   */
   gaussianBlur(image, { radius }) {
     return radius ? renderBlur(image, image.width, image.height, radius) : image;
   },
+  /**
+   * @param {import('./canvas.js').Surface} image
+   * @param {{radius: number}} settings
+   */
   featherAlpha(image, { radius }) {
     if (!radius) return image;
 
@@ -143,6 +184,10 @@ export const adjustments = {
     context(result).putImageData(feathered, 0, 0);
     return result;
   },
+  /**
+   * @param {import('./canvas.js').Surface} image
+   * @param {{radius: number, amount: number, threshold: number}} settings
+   */
   unsharpMask(image, { radius, amount, threshold }) {
     if (!radius || !amount) return image;
 

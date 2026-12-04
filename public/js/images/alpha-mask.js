@@ -1,6 +1,16 @@
 import { canvas, context, fitsCanvas, readPixels } from './canvas.js';
 
 // Sliding extrema along a row or column. Each sample enters and leaves the deque once.
+/**
+ * @param {Uint8Array} source
+ * @param {number} start
+ * @param {number} stride
+ * @param {number} length
+ * @param {number} radius
+ * @param {boolean} grow
+ * @param {Int32Array} deque
+ * @param {Uint8Array} line
+ */
 function scanLine(source, start, stride, length, radius, grow, deque, line) {
   let head = 0;
   let tail = 0;
@@ -21,6 +31,14 @@ function scanLine(source, start, stride, length, radius, grow, deque, line) {
   }
 }
 
+/**
+ * @param {Uint8Array} source
+ * @param {number} width
+ * @param {number} height
+ * @param {number} radius
+ * @param {boolean} grow
+ * @param {string} shape
+ */
 function morphMask(source, width, height, radius, grow, shape) {
   const result = new Uint8Array(source.length);
   const deque = new Int32Array(Math.max(width, height));
@@ -57,6 +75,10 @@ function morphMask(source, width, height, radius, grow, shape) {
   return result;
 }
 
+/**
+ * @param {number} radius
+ * @param {string} shape
+ */
 function nearestOffsets(radius, shape) {
   const offsets = [];
   for (let row = -radius; row <= radius; row++) {
@@ -68,6 +90,11 @@ function nearestOffsets(radius, shape) {
   return offsets.sort((first, second) => first.distance - second.distance);
 }
 
+/**
+ * @param {Uint8ClampedArray} pixels
+ * @param {number} width
+ * @param {number} height
+ */
 function alphaChannel(pixels, width, height, padding = 0) {
   const stride = width + 2 * padding;
   const alpha = new Uint8Array(stride * (height + 2 * padding));
@@ -79,6 +106,10 @@ function alphaChannel(pixels, width, height, padding = 0) {
   return alpha;
 }
 
+/**
+ * @param {import('./canvas.js').Surface} image
+ * @param {{mode: string, radius: number, shape: string}} settings
+ */
 export function morphAlpha(image, { mode, radius, shape }) {
   if (!radius) return image;
 
@@ -121,6 +152,10 @@ export function morphAlpha(image, { mode, radius, shape }) {
   return result;
 }
 
+/**
+ * @param {import('./canvas.js').Surface} image
+ * @param {number} radius
+ */
 export function spreadAlpha(image, radius) {
   const width = image.width + 2 * radius;
   const height = image.height + 2 * radius;

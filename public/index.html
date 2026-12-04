@@ -13,7 +13,7 @@
     <button id="open-images" type="button">Open images</button>
     <h1 class="wordmark"><img src="./assets/imagechef.svg" width="16" height="16" alt="">ImageChef</h1>
     <div class="document-actions">
-      <button id="import-recipe">Import recipe</button>
+      <button type="button" id="import-recipe">Import recipe</button>
       <button id="export-recipe" type="button">Export recipe</button>
       <button id="theme-mode" type="button" aria-label="Theme: Automatic. Switch to Dark." title="Theme: Automatic. Switch to Dark.">&#9680;</button>
       <input id="recipe-file" type="file" accept=".json,application/json" hidden>
@@ -25,7 +25,7 @@
       <section id="recipe-library" class="panel library-panel" aria-label="Recipes">
         <div class="panel-heading">
           <input id="recipe-search" type="search" aria-label="Search recipes" placeholder="Search recipes" autocomplete="off">
-          <button id="blank-recipe">New</button>
+          <button type="button" id="blank-recipe">New</button>
         </div>
         <div class="panel-content">
           <div id="saved-recipes" class="presets"></div>
@@ -37,11 +37,11 @@
       <section class="panel viewer" aria-labelledby="preview-title">
         <div class="panel-heading preview-heading">
           <h2 id="preview-title" class="sr-only">Preview</h2>
-          <button class="drawer-button" aria-controls="recipe-library" aria-expanded="false">Recipes</button>
+          <button type="button" class="drawer-button" aria-controls="recipe-library" aria-expanded="false">Recipes</button>
           <div id="input-list" class="input-list" role="group" aria-label="Opened images"></div>
           <label class="sr-only" for="preview-view">Preview stage</label>
           <select id="preview-view"></select>
-          <button class="drawer-button" aria-controls="recipe-editor" aria-expanded="false">Edit recipe</button>
+          <button type="button" class="drawer-button" aria-controls="recipe-editor" aria-expanded="false">Edit recipe</button>
         </div>
         <div id="preview-stage" class="preview-stage" aria-busy="false"></div>
         <div id="preview-results" class="preview-results" hidden></div>
@@ -51,20 +51,20 @@
           <details hidden><summary>Automatic export issues</summary><ul id="auto-export-issues"></ul></details>
           <div id="progress-wrap" class="progress-wrap" hidden>
             <progress id="export-progress" aria-label="Export progress"></progress>
-            <button id="cancel-export">Cancel export</button>
+            <button type="button" id="cancel-export">Cancel export</button>
           </div>
-          <button id="export" class="primary" disabled>Export images</button>
+          <button type="button" id="export" class="primary" disabled>Export images</button>
         </div>
       </section>
 
       <section id="recipe-editor" class="panel recipe-panel" aria-labelledby="recipe-title">
-        <div class="panel-heading"><h2 id="recipe-title">Recipe editor</h2><button id="undo-recipe" hidden>Undo switch</button></div>
+        <div class="panel-heading"><h2 id="recipe-title">Recipe editor</h2><button type="button" id="undo-recipe" hidden>Undo switch</button></div>
         <div class="panel-content">
           <div class="recipe-name">
             <label for="recipe-name">Recipe name</label>
             <div class="recipe-name-controls">
-              <input id="recipe-name" maxlength="120">
-              <button id="save-recipe" type="button" aria-label="Save recipe to browser" title="Save recipe to browser">
+              <input id="recipe-name" type="text" maxlength="120">
+              <button id="save-recipe" type="button" aria-label="Save a copy to the browser" title="Save a copy to the browser">
                 <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                      stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
                   <path d="M5 3h12l4 4v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z"/>
@@ -106,31 +106,31 @@
   <dialog id="removal-dialog" aria-labelledby="removal-title" aria-describedby="removal-message">
     <div class="dialog-heading">
       <div>
-        <h2 id="removal-title"></h2>
+        <h2 id="removal-title">Confirm removal</h2>
         <p id="removal-message"></p>
       </div>
     </div>
     <form method="dialog" class="dialog-actions">
       <button type="submit" autofocus>Cancel</button>
-      <button type="button" class="primary" id="confirm-removal"></button>
+      <button type="button" class="primary" id="confirm-removal">Remove</button>
     </form>
   </dialog>
 
   <dialog id="extract-dialog" class="extract-dialog" aria-labelledby="extract-title">
     <div class="dialog-heading">
       <div><h2 id="extract-title">Extract parts</h2><p id="extract-file"></p></div>
-      <button id="close-extract">Cancel</button>
+      <button type="button" id="close-extract">Cancel</button>
     </div>
     <div class="extract-toolbar">
-      <div id="tools" class="segmented" aria-label="Selection tool">
-        <button data-tool="rectangle" aria-pressed="true">Rectangle</button>
-        <button data-tool="lasso" aria-pressed="false">Lasso</button>
-        <button data-tool="polygon" aria-pressed="false">Polygon</button>
-        <button data-tool="pan" aria-pressed="false">Pan</button>
+      <div id="tools" class="segmented" role="group" aria-label="Selection tool">
+        <button type="button" data-tool="rectangle" aria-pressed="true">Rectangle</button>
+        <button type="button" data-tool="lasso" aria-pressed="false">Lasso</button>
+        <button type="button" data-tool="polygon" aria-pressed="false">Polygon</button>
+        <button type="button" data-tool="pan" aria-pressed="false">Pan</button>
       </div>
-      <button id="finish-polygon" disabled>Finish polygon</button>
-      <button id="undo-shape" disabled>Undo</button>
-      <button id="fit-extract">Fit</button>
+      <button type="button" id="finish-polygon" disabled>Finish polygon</button>
+      <button type="button" id="undo-shape" disabled>Undo</button>
+      <button type="button" id="fit-extract">Fit</button>
       <div class="zoom-label">
         <label for="extract-zoom-value">Zoom (%)</label>
         <div class="numeric-controls">
@@ -141,13 +141,14 @@
     </div>
     <p id="extract-hint" class="extract-hint" aria-live="polite"></p>
     <div id="extract-viewport" class="extract-viewport checker">
+      <!-- html-validate-disable-next aria-label-misuse -- Identify the selection drawing surface. -->
       <canvas id="extract-canvas" aria-label="Draw selections on the image"></canvas>
     </div>
     <div id="shape-list" class="shape-list"></div>
     <div class="dialog-actions">
-      <button id="skip-image">Skip image</button>
-      <button id="save-shapes" disabled>Save selections</button>
-      <button id="save-next" class="primary" disabled>Save and next</button>
+      <button type="button" id="skip-image">Skip image</button>
+      <button type="button" id="save-shapes" disabled>Save selections</button>
+      <button type="button" id="save-next" class="primary" disabled>Save and next</button>
     </div>
   </dialog>
 
@@ -157,8 +158,8 @@
     <details open><summary>Included files</summary><ul id="included-files"></ul></details>
     <details open><summary>Items needing attention</summary><ul id="export-issues"></ul></details>
     <div class="dialog-actions">
-      <button id="dismiss-ready">Cancel</button>
-      <button id="download-ready" class="primary">Export ready results</button>
+      <button type="button" id="dismiss-ready">Cancel</button>
+      <button type="button" id="download-ready" class="primary">Export ready results</button>
     </div>
   </dialog>
   <div id="color-picker" popover="auto" role="dialog" aria-labelledby="color-picker-title">

@@ -1,9 +1,9 @@
 import ColorPicker from '../../vendor/colorpicker/colorpicker.mjs';
 
-const popup = document.querySelector('#color-picker');
-const form = popup.querySelector('form');
-const title = popup.querySelector('h2');
-const widget = document.querySelector('#color-picker-widget');
+const popup = /** @type {HTMLElement} */ (document.getElementById('color-picker'));
+const form = /** @type {HTMLFormElement} */ (popup.querySelector('form'));
+const title = /** @type {HTMLHeadingElement} */ (popup.querySelector('h2'));
+const widget = /** @type {HTMLElement} */ (document.getElementById('color-picker-widget'));
 const picker = new ColorPicker(widget, {
   inlineFrame: false,
   alpha: true,
@@ -11,22 +11,22 @@ const picker = new ColorPicker(widget, {
   parts: ['map', 'bar', 'preview', 'hex', 'hsv', 'rgb', 'alpha', 'lab', 'cmyk', 'swatches'],
   part: { map: { size: 128 }, bar: { size: 128 } },
 });
-widget.querySelector('.ui-colorpicker-map').setAttribute('aria-label', 'Saturation and brightness');
-widget.querySelector('.ui-colorpicker-bar').setAttribute('aria-label', 'Hue');
-widget.querySelector('.ui-colorpicker-hex-input').setAttribute('aria-label', 'Hex');
-const hexAlpha = widget.querySelector('.ui-colorpicker-hex-alpha');
+widget.querySelector('.ui-colorpicker-map')?.setAttribute('aria-label', 'Saturation and brightness');
+widget.querySelector('.ui-colorpicker-bar')?.setAttribute('aria-label', 'Hue');
+widget.querySelector('.ui-colorpicker-hex-input')?.setAttribute('aria-label', 'Hex');
+const hexAlpha = /** @type {HTMLElement} */ (widget.querySelector('.ui-colorpicker-hex-alpha'));
 hexAlpha.hidden = true;
-const alpha = widget.querySelector('.ui-colorpicker-alpha');
+const alpha = /** @type {HTMLElement} */ (widget.querySelector('.ui-colorpicker-alpha'));
 const alphaControls = alpha.querySelectorAll('input');
 const opacityInput = alpha.querySelector('input[type="number"]');
-opacityInput.removeAttribute('aria-labelledby');
-opacityInput.setAttribute('aria-label', 'Opacity');
+opacityInput?.removeAttribute('aria-labelledby');
+opacityInput?.setAttribute('aria-label', 'Opacity');
 for (const part of ['hsv', 'rgb', 'lab', 'cmyk']) {
   for (const label of widget.querySelectorAll('.ui-colorpicker-' + part + ' label')) {
-    label.nextElementSibling.setAttribute('aria-label', part.toUpperCase() + ' ' + label.textContent);
+    label.nextElementSibling?.setAttribute('aria-label', part.toUpperCase() + ' ' + label.textContent);
   }
 }
-for (const swatch of widget.querySelectorAll('.ui-colorpicker-swatch')) {
+for (const swatch of /** @type {NodeListOf<HTMLElement>} */ (widget.querySelectorAll('.ui-colorpicker-swatch'))) {
   swatch.setAttribute('role', 'button');
   swatch.setAttribute('aria-label', swatch.title);
   swatch.tabIndex = 0;
@@ -37,6 +37,7 @@ for (const swatch of widget.querySelectorAll('.ui-colorpicker-swatch')) {
   });
 }
 
+/** @type {{ trigger: HTMLButtonElement, swatch: HTMLSpanElement, commit: (color: string, opacity: number) => void } | undefined} */
 let activeField;
 
 function positionPopup() {
@@ -61,7 +62,7 @@ function positionPopup() {
   popup.style.top = Math.max(gap, Math.min(y, viewportHeight - height - gap)) + 'px';
 }
 
-form.querySelector('[data-cancel]').addEventListener('click', () => popup.hidePopover());
+form.querySelector('[data-cancel]')?.addEventListener('click', () => popup.hidePopover());
 popup.addEventListener('toggle', () => {
   if (!popup.matches(':popover-open')) activeField = undefined;
 });
@@ -71,11 +72,19 @@ form.addEventListener('submit', event => {
   event.preventDefault();
   const color = picker.getColor().toLowerCase();
   const opacity = Math.round(parseInt(picker.getColor('#HEXA').slice(-2), 16) * 100 / 255);
+  if (!activeField) return;
   const { commit } = activeField;
   popup.hidePopover();
   commit(color, opacity);
 });
 
+/**
+ * @param {string} key
+ * @param {string} label
+ * @param {string} initialColor
+ * @param {(color: string, opacity: number) => void} onChange
+ * @param {() => number} [readOpacity]
+ */
 export function createColorField(key, label, initialColor, onChange, readOpacity) {
   const field = document.createElement('div');
   field.className = 'field';
@@ -93,6 +102,7 @@ export function createColorField(key, label, initialColor, onChange, readOpacity
   const value = document.createElement('span');
   trigger.append(swatch, value);
 
+  /** @param {string} color */
   function display(color) {
     swatch.style.setProperty('--swatch', color);
     value.textContent = color;
@@ -106,6 +116,10 @@ export function createColorField(key, label, initialColor, onChange, readOpacity
       return;
     }
     title.textContent = label;
+    /**
+     * @param {string} color
+     * @param {number} opacity
+     */
     const commit = (color, opacity) => {
       display(color);
       onChange(color, opacity);
@@ -114,7 +128,7 @@ export function createColorField(key, label, initialColor, onChange, readOpacity
     activeField = { trigger, swatch, commit };
     for (const input of alphaControls) input.disabled = !readOpacity;
     alpha.title = readOpacity ? 'Effect opacity' : 'This color setting uses full opacity.';
-    widget.querySelector('.ui-colorpicker-hsv-h .ui-colorpicker-mode').click();
+    /** @type {HTMLElement} */ (widget.querySelector('.ui-colorpicker-hsv-h .ui-colorpicker-mode')).click();
     const opacity = Math.round((readOpacity?.() ?? 100) * 255 / 100).toString(16).padStart(2, '0');
     popup.showPopover({ source: trigger });
     picker.setColor(value.textContent + opacity);

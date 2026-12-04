@@ -1,11 +1,17 @@
+/**
+ * @param {string} source
+ * @returns {number[][]}
+ */
 const hexColors = source => source.trim().split(/\s+/).map(hex => [
   Number.parseInt(hex.slice(0, 2), 16),
   Number.parseInt(hex.slice(2, 4), 16),
   Number.parseInt(hex.slice(4, 6), 16),
 ]);
 const cga = hexColors('000000 0000aa 00aa00 00aaaa aa0000 aa00aa aa5500 aaaaaa 555555 5555ff 55ff55 55ffff ff5555 ff55ff ffff55 ffffff');
+/** @param {number[]} levels */
 const rgbCube = levels => levels.flatMap(red => levels.flatMap(green => levels.map(blue => [red, green, blue])));
 
+/** @param {number[]} ramp */
 function vgaHueRing([low, quarter, half, threeQuarters, high]) {
   const rising = [low, quarter, half, threeQuarters];
   const falling = [high, threeQuarters, half, quarter];
@@ -28,6 +34,7 @@ const vgaRamps = [
   [0, 4, 8, 12, 16], [8, 10, 12, 14, 16], [11, 12, 13, 15, 16],
 ];
 
+/** @type {Record<string, number[][]>} */
 const palettes = {
   C64: hexColors('000000 ffffff 68372b 70a4b2 6f3d86 588d43 352879 b8c76f 6f4f25 433900 9a6759 444444 6c6c6c 9ad284 6c5eb5 959595'),
   CGA: cga,
@@ -55,6 +62,7 @@ const palettes = {
 export const blackAndWhite = 'Black & White';
 export const paletteNames = Object.keys(palettes);
 
+/** @param {number} value */
 function linearizeChannel(value) {
   const normalized = value / 255;
   return normalized <= 0.04045 ? normalized / 12.92 : ((normalized + 0.055) / 1.055) ** 2.4;
@@ -63,6 +71,11 @@ function linearizeChannel(value) {
 const linearChannels = Array.from({ length: 256 }, (_, value) => linearizeChannel(value));
 
 // https://bottosson.github.io/posts/oklab/#converting-from-linear-srgb-to-oklab
+/**
+ * @param {number} red
+ * @param {number} green
+ * @param {number} blue
+ */
 function toOklab(red, green, blue) {
   const linearRed = linearChannels[red] ?? linearizeChannel(red);
   const linearGreen = linearChannels[green] ?? linearizeChannel(green);
@@ -79,6 +92,11 @@ function toOklab(red, green, blue) {
   ];
 }
 
+/**
+ * @typedef {{rgb: number[], lab: number[]}} PaletteColor
+ * @typedef {{color: PaletteColor, axis: number, lower: ColorNode | null, higher: ColorNode | null}} ColorNode
+ */
+/** @param {PaletteColor[]} colors @returns {ColorNode | null} */
 function colorTree(colors, axis = 0) {
   if (!colors.length) return null;
 
@@ -94,12 +112,19 @@ function colorTree(colors, axis = 0) {
 }
 
 // Search in Oklab and return the original sRGB palette entry.
+/** @param {string} name */
 export function nearestPaletteColor(name) {
-  const tree = colorTree(palettes[name].map(rgb => ({ rgb, lab: toOklab(...rgb) })));
+  const tree = colorTree(palettes[name].map(rgb => ({ rgb, lab: toOklab(rgb[0], rgb[1], rgb[2]) })));
+  /** @type {number[]} */
   let target;
-  let bestColor;
+  /** @type {number[]} */
+  let bestColor = palettes[name][0];
+  /** @type {number} */
   let bestDistance;
 
+  /**
+   * @param {ColorNode | null} node
+   */
   function search(node) {
     if (!node) return;
 
@@ -116,7 +141,7 @@ export function nearestPaletteColor(name) {
     if (delta * delta < bestDistance) search(delta < 0 ? higher : lower);
   }
 
-  return (red, green, blue) => {
+  return (/** @type {number} */ red, /** @type {number} */ green, /** @type {number} */ blue) => {
     target = toOklab(red, green, blue);
     bestDistance = Infinity;
     search(tree);

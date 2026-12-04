@@ -2,8 +2,13 @@ import { context, editPixels, readPixels, renderBlur, rgb, validateCanvasSize } 
 import { spreadAlpha } from './alpha-mask.js';
 
 // Four standard deviations include the visible tail even for an opaque mask.
+/** @param {number} radius */
 const blurMargin = radius => 4 * radius;
 
+/**
+ * @param {import('./canvas.js').Surface} image
+ * @param {{color: string, opacity: number, offsetX: number, offsetY: number, blur: number, expand: boolean, spread?: number}} settings
+ */
 function outsideEffect(image, { color, opacity, offsetX, offsetY, blur, expand, spread = 0 }) {
   if (opacity === 0) return image;
 
@@ -28,12 +33,22 @@ function outsideEffect(image, { color, opacity, offsetX, offsetY, blur, expand, 
   return result;
 }
 
+/**
+ * @param {Uint8ClampedArray} pixels
+ * @param {number} index
+ * @param {number[]} color
+ * @param {number} amount
+ */
 function blendColor(pixels, index, color, amount) {
   for (let channel = 0; channel < 3; channel++) {
     pixels[index + channel] += (color[channel] - pixels[index + channel]) * amount;
   }
 }
 
+/**
+ * @param {import('./canvas.js').Surface} image
+ * @param {{color: string, opacity: number, offsetX: number, offsetY: number, blur: number}} settings
+ */
 function insideEffect(image, { color, opacity, offsetX, offsetY, blur }) {
   if (!opacity || (!blur && !offsetX && !offsetY)) return image;
 
@@ -50,6 +65,10 @@ function insideEffect(image, { color, opacity, offsetX, offsetY, blur }) {
 
 export const layerEffects = {
   dropShadow: outsideEffect,
+  /**
+   * @param {import('./canvas.js').Surface} image
+   * @param {{color: string, opacity: number}} settings
+   */
   colorOverlay(image, { color, opacity }) {
     if (!opacity) return image;
 
@@ -60,14 +79,26 @@ export const layerEffects = {
       }
     });
   },
+  /**
+   * @param {import('./canvas.js').Surface} image
+   * @param {{color: string, opacity: number, radius: number}} settings
+   */
   outerGlow(image, { color, opacity, radius }) {
     if (!radius) return image;
     return outsideEffect(image, { color, opacity, offsetX: 0, offsetY: 0, blur: radius, expand: true });
   },
   innerShadow: insideEffect,
+  /**
+   * @param {import('./canvas.js').Surface} image
+   * @param {{color: string, opacity: number, radius: number}} settings
+   */
   innerGlow(image, { color, opacity, radius }) {
     return insideEffect(image, { color, opacity, offsetX: 0, offsetY: 0, blur: radius });
   },
+  /**
+   * @param {import('./canvas.js').Surface} image
+   * @param {{startColor: string, endColor: string, angle: number, opacity: number}} settings
+   */
   gradientOverlay(image, { startColor, endColor, angle, opacity }) {
     if (!opacity) return image;
 
@@ -94,6 +125,10 @@ export const layerEffects = {
       }
     });
   },
+  /**
+   * @param {import('./canvas.js').Surface} image
+   * @param {{style: string, size: number, angle: number, opacity: number, highlight: string, shadow: string}} settings
+   */
   bevelEmboss(image, { style, size, angle, opacity, highlight, shadow }) {
     if (!opacity) return image;
 
@@ -118,6 +153,10 @@ export const layerEffects = {
   },
 };
 
+/**
+ * @param {string} type
+ * @param {{opacity?: number, expand?: boolean, offsetX?: number, offsetY?: number, blur?: number, spread?: number, radius?: number}} settings
+ */
 export function effectFraming(type, settings) {
   if (!settings.opacity) return null;
   if (type === 'dropShadow' && settings.expand && (settings.offsetX || settings.offsetY || settings.blur || settings.spread)) {

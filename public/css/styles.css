@@ -124,8 +124,6 @@
     align-items: center;
     gap: 8px;
   }
-  .operation-icon { color: var(--violet); font-size: 1.1rem; line-height: 1; }
-  .operation small { color: var(--muted); font-size: .8rem; font-weight: 400; }
   #add-step { width: calc(100% - 26px); margin: 10px 13px; text-align: left; }
   .operations {
     display: grid;
@@ -140,8 +138,8 @@
     border-color: var(--mint);
     background: color-mix(in srgb, var(--mint) 12%, transparent);
   }
-  .operation small { display: block; margin-top: 3px; }
-  .operation-icon { display: grid; place-items: center; height: 26px; border-radius: 6px; background: light-dark(#e1dfe7, #34313d); }
+  .operation small { display: block; margin-top: 3px; color: var(--muted); font-size: .8rem; font-weight: 400; }
+  .operation-icon { display: grid; place-items: center; height: 26px; border-radius: 6px; background: light-dark(#e1dfe7, #34313d); color: var(--violet); font-size: 1.1rem; line-height: 1; }
   .recipe-name { display: grid; gap: 5px; padding: 13px 13px 0; }
   .recipe-name-controls { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 5px; }
   #save-recipe { display: grid; place-items: center; padding-inline: 8px; }
@@ -241,8 +239,8 @@
     align-items: center;
     gap: 8px;
     min-width: 0;
+    padding-inline: 8px;
   }
-  .color-trigger { padding-inline: 8px; }
   .color-swatch {
     flex: none;
     width: 1.25rem;

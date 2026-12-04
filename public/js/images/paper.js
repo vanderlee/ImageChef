@@ -1,10 +1,21 @@
 import { editPixels, rgb } from './canvas.js';
 
+/**
+ * @param {Uint8ClampedArray} pixels
+ * @param {number} offset
+ * @param {number[]} matte
+ */
 function colorDistance(pixels, offset, matte) {
   return Math.max(Math.abs(pixels[offset] - matte[0]),
     Math.abs(pixels[offset + 1] - matte[1]), Math.abs(pixels[offset + 2] - matte[2])) * 100 / 255;
 }
 
+/**
+ * @param {Uint8ClampedArray} pixels
+ * @param {number} offset
+ * @param {number[]} matte
+ * @param {number} coverage
+ */
 function removeMatte(pixels, offset, matte, coverage) {
   for (let channel = 0; channel < 3; channel++) {
     const color = matte[channel] + (pixels[offset + channel] - matte[channel]) / coverage;
@@ -12,10 +23,20 @@ function removeMatte(pixels, offset, matte, coverage) {
   }
 }
 
+/**
+ * @param {Uint8ClampedArray} pixels
+ * @param {number} width
+ * @param {number} height
+ * @param {number[]} matte
+ * @param {number} tolerance
+ * @param {number} softness
+ */
 function connectedPaper(pixels, width, height, matte, tolerance, softness) {
+  /** @param {number} index */
   const visited = new Uint8Array(width * height);
   const queue = new Uint32Array(visited.length);
   let end = 0;
+  /** @param {number} index */
   const visit = index => {
     if (visited[index]) return;
 
@@ -46,6 +67,10 @@ function connectedPaper(pixels, width, height, matte, tolerance, softness) {
   return visited;
 }
 
+/**
+ * @param {import('./canvas.js').Surface} image
+ * @param {{mode: string, tolerance: number, softness: number, edgesOnly: boolean, decontaminate: boolean, matte: string}} settings
+ */
 export function paperToTransparency(image, settings) {
   const { mode, tolerance, softness, edgesOnly, decontaminate } = settings;
   const matte = rgb(settings.matte);

@@ -1,7 +1,9 @@
 .idea
 /.playwright-mcp/
 /node_modules/
-/public/vendor/colorpicker/
-/public/vendor/webp/
+/public/vendor/colorpicker/*
+!/public/vendor/colorpicker/colorpicker.d.mts
+/public/vendor/webp/*
+!/public/vendor/webp/*.d.ts
 /test-results/
 /playwright-report/

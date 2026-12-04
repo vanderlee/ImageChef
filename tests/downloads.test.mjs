@@ -72,12 +72,20 @@ test('ZIP observes cancellation before it reads and after an in-flight read', as
   const controller = new AbortController();
   const reason = new Error('Cancel ZIP');
   const blob = {
-    size: 0,
-    async arrayBuffer() {
-      controller.abort(reason);
-      return new ArrayBuffer(0);
+    size: 8 * 1024 * 1024,
+    slice(start, end) {
+      assert.ok(end - start <= 1024 * 1024);
+      reads.push(start);
+      return {
+        async arrayBuffer() {
+          if (reads.length === 2) controller.abort(reason);
+          return new ArrayBuffer(end - start);
+        },
+      };
     },
   };
-  await assert.rejects(makeZip([{ name: 'empty.png', blob }], controller.signal), error => error === reason);
+  const reads = [];
+  await assert.rejects(makeZip([{ name: 'large.png', blob }], controller.signal), error => error === reason);
+  assert.deepEqual(reads, [0, 1024 * 1024]);
   await assert.rejects(makeZip([{ name: 'unread.png', blob: null }], controller.signal), error => error === reason);
 });

@@ -6,6 +6,21 @@ import { morphAlpha } from './alpha-mask.js';
 
 export { canvas };
 
+/**
+ * @typedef {import('./canvas.js').Surface} Surface
+ * @typedef {import('../recipes/recipes.js').RecipeStep} RecipeStep
+ * @typedef {import('../recipes/recipes.js').ExportSettings} ExportSettings
+ * @typedef {{x: number, y: number}} Point
+ * @typedef {{tool: string, points: Point[]}} SelectionShape
+ * @typedef {{shapes: SelectionShape[], skipped: boolean, key: string}} Selection
+ * @typedef {{image: Surface, part: number | null}} SurfacePart
+ * @typedef {{type: string, message: string, part: number | null}} ImageIssue
+ */
+
+/**
+ * @param {Blob} file
+ * @param {(file: Blob) => Promise<ImageBitmap>} [recoverBitmap]
+ */
 export async function decode(file, recoverBitmap) {
   const nativeBitmap = typeof createImageBitmap === 'function'
     ? await createImageBitmap(file).catch(() => null) : null;
@@ -22,6 +37,7 @@ export async function decode(file, recoverBitmap) {
   return decodeWithImageElement(file);
 }
 
+/** @param {Blob} file */
 export async function decodeWithImageElement(file) {
   if (typeof Image === 'undefined') throw new Error('This image could not be decoded.');
   const url = URL.createObjectURL(file);
@@ -40,8 +56,13 @@ export async function decodeWithImageElement(file) {
   }
 }
 
+/** @param {Blob} file */
 export async function isAnimated(file) {
   let bytes = new Uint8Array(await file.slice(0, 32).arrayBuffer());
+  /**
+   * @param {number} offset
+   * @param {string} value
+   */
   const tag = (offset, value) => [...value].every((character, index) => bytes[offset + index] === character.charCodeAt(0));
   if (tag(0, 'RIFF') && tag(8, 'WEBP')) {
     return tag(12, 'VP8X') && Boolean(bytes[20] & 2);
@@ -80,17 +101,37 @@ export async function isAnimated(file) {
   return false;
 }
 
+/**
+ * @param {import('./canvas.js').Surface} image
+ * @param {number} left
+ * @param {number} top
+ * @param {number} width
+ * @param {number} height
+ */
 function crop(image, left, top, width, height) {
   const result = canvas(width, height);
   context(result).drawImage(image, left, top, width, height, 0, 0, width, height);
   return result;
 }
 
+/**
+ * @param {Uint8ClampedArray} pixels
+ * @param {number} offset
+ * @param {number} red
+ * @param {number} green
+ * @param {number} blue
+ * @param {number} alpha
+ */
 function matchesColor(pixels, offset, red, green, blue, alpha) {
   return pixels[offset + 3] === alpha
     && (alpha === 0 || (pixels[offset] === red && pixels[offset + 1] === green && pixels[offset + 2] === blue));
 }
 
+/**
+ * @param {number} width
+ * @param {number} height
+ * @param {(offset: number) => boolean} matches
+ */
 function hasConsistentBorder(width, height, matches) {
   for (let column = 0; column < width; column++) {
     if (!matches(column * 4) || !matches(((height - 1) * width + column) * 4)) return false;
@@ -101,10 +142,16 @@ function hasConsistentBorder(width, height, matches) {
   return true;
 }
 
+/**
+ * @param {import('./canvas.js').Surface} image
+ * @param {{mode: string, color: string, threshold?: number}} settings
+ * @param {(message: string) => void} reportIssue
+ */
 function trim(image, { mode, color, threshold }, reportIssue) {
   const { width, height } = image;
   const pixels = context(image).getImageData(0, 0, width, height).data;
   const alphaLimit = (threshold ?? 0) * 255 / 100;
+  /** @param {number} offset */
   let matches = offset => pixels[offset + 3] <= alphaLimit;
   if (mode === 'color') {
     const rgb = Number.parseInt(color.slice(1), 16);
@@ -137,6 +184,10 @@ function trim(image, { mode, color, threshold }, reportIssue) {
   return crop(image, left, top, right - left + 1, bottom - top + 1);
 }
 
+/**
+ * @param {CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D} drawing
+ * @param {SelectionShape} shape
+ */
 export function shapePath(drawing, shape) {
   drawing.beginPath();
   if (shape.tool === 'rectangle') {
@@ -149,13 +200,19 @@ export function shapePath(drawing, shape) {
   drawing.closePath();
 }
 
+/**
+ * @param {Point[]} points
+ * @param {number} width
+ * @param {number} height
+ */
 export function polygonHasArea(points, width, height) {
   // Clip against the image edges before testing for collinearity. A bounding box
   // alone can overlap the image even when the entire polygon misses a corner.
-  for (const [axis, edge, direction] of [['x', 0, 1], ['x', width, -1], ['y', 0, 1], ['y', height, -1]]) {
+  const edges = /** @type {['x' | 'y', number, number][]} */ ([['x', 0, 1], ['x', width, -1], ['y', 0, 1], ['y', height, -1]]);
+  for (const [axis, edge, direction] of edges) {
     if (points.length < 3) return false;
     const clipped = [];
-    let previous = points.at(-1);
+    let previous = points[points.length - 1];
     for (const point of points) {
       const inside = (point[axis] - edge) * direction >= 0;
       const previousInside = (previous[axis] - edge) * direction >= 0;
@@ -181,7 +238,14 @@ export function polygonHasArea(points, width, height) {
   return points.some(point => Math.abs(dx * (point.y - origin.y) - dy * (point.x - origin.x)) > 1e-8);
 }
 
-function extract(image, shape) {
+const previewBudgetMessage = 'Part exceeds the combined preview pixel budget. Export can still process it.';
+
+/**
+ * @param {import('./canvas.js').Surface} image
+ * @param {SelectionShape} shape
+ * @param {number} availablePixels
+ */
+function extract(image, shape, availablePixels) {
   if (shape.tool !== 'rectangle' && !polygonHasArea(shape.points, image.width, image.height)) {
     throw new Error('The selection has no area inside the image.');
   }
@@ -194,6 +258,8 @@ function extract(image, shape) {
   const width = Math.min(image.width, Math.ceil(bounds.right)) - left;
   const height = Math.min(image.height, Math.ceil(bounds.bottom)) - top;
   if (width < 1 || height < 1) return null;
+  if (width * height > availablePixels) throw new Error(previewBudgetMessage);
+
   const result = canvas(width, height);
   const drawing = context(result);
   drawing.save();
@@ -205,6 +271,10 @@ function extract(image, shape) {
   return result;
 }
 
+/**
+ * @param {import('./canvas.js').Surface} image
+ * @param {{thickness: number, color?: string, placement?: string}} settings
+ */
 function contour(image, { thickness, color = '#000000', placement = 'outside' }) {
   const radius = Math.round(Math.min(image.width, image.height) * thickness / 100);
   if (!radius) return image;
@@ -271,6 +341,11 @@ function contour(image, { thickness, color = '#000000', placement = 'outside' })
   return result;
 }
 
+/**
+ * @param {Uint16Array} distance
+ * @param {number} width
+ * @param {number} height
+ */
 function propagateDistance(distance, width, height) {
   // Two-pass chamfer distance with axial cost 3 and diagonal cost 4.
   for (const direction of [1, -1]) {
@@ -291,6 +366,10 @@ function propagateDistance(distance, width, height) {
   }
 }
 
+/**
+ * @param {import('./canvas.js').Surface} image
+ * @param {string} color
+ */
 export function background(image, color) {
   const result = canvas(image.width, image.height);
   const drawing = context(result);
@@ -305,6 +384,10 @@ const transforms = {
   ...adjustments,
   paperToTransparency,
   morphAlpha,
+  /**
+   * @param {import('./canvas.js').Surface} image
+   * @param {{units: string, percentage: number, heightPercentage: number, width: number, height: number, mode: string, limitOutputSize: boolean, pixelArt: boolean}} settings
+   */
   resize(image, settings) {
     const usesPercentage = settings.units === 'percentage';
     const widthScale = usesPercentage ? settings.percentage / 100 : settings.width / image.width;
@@ -327,6 +410,7 @@ const transforms = {
       width, height);
     return result;
   },
+  /** @param {import('./canvas.js').Surface} image */
   intensity(image) {
     const result = canvas(image.width, image.height);
     const drawing = context(result);
@@ -341,6 +425,10 @@ const transforms = {
     drawing.putImageData(pixels, 0, 0);
     return result;
   },
+  /**
+   * @param {import('./canvas.js').Surface} image
+   * @param {{threshold: number}} settings
+   */
   clearAlpha(image, { threshold }) {
     const result = crop(image, 0, 0, image.width, image.height);
     const drawing = context(result);
@@ -355,6 +443,10 @@ const transforms = {
   },
   trim,
   contour,
+  /**
+   * @param {import('./canvas.js').Surface} image
+   * @param {{rotation: string}} settings
+   */
   rotate(image, { rotation }) {
     const degrees = Number(rotation);
     if (degrees === 0) return image;
@@ -366,6 +458,10 @@ const transforms = {
     drawing.drawImage(image, -image.width / 2, -image.height / 2);
     return result;
   },
+  /**
+   * @param {import('./canvas.js').Surface} image
+   * @param {{horizontal: boolean, vertical: boolean}} settings
+   */
   flip(image, { horizontal, vertical }) {
     if (!horizontal && !vertical) return image;
     const result = canvas(image.width, image.height);
@@ -375,8 +471,16 @@ const transforms = {
     drawing.drawImage(image, 0, 0);
     return result;
   },
+  /**
+   * @param {import('./canvas.js').Surface} image
+   * @param {{mode: string, units: string, left: number, top: number, right: number, bottom: number, width: number, height: number}} settings
+   */
   pad(image, settings) {
     const fixed = settings.mode === 'fixed';
+    /**
+     * @param {number} margin
+     * @param {number} dimension
+     */
     const marginPixels = (margin, dimension) => settings.units === 'percentage'
       ? Math.round(margin * dimension / 100)
       : margin;
@@ -392,38 +496,54 @@ const transforms = {
     context(result).drawImage(image, left, top);
     return result;
   },
+  /**
+   * @param {import('./canvas.js').Surface} image
+   * @param {{color: string}} settings
+   */
   background(image, { color }) {
     return background(image, color);
   },
 };
 
+/**
+ * @param {import('./canvas.js').Surface} image
+ * @param {RecipeStep} step
+ */
 function applyWatermark(image, { settings, watermark }) {
-  if (!watermark) throw new Error('Choose a watermark image in the Watermark step.');
+  if (!watermark?.image) throw new Error('Choose a watermark image in the Watermark step.');
   const overlay = watermark.image;
-  const scale = Math.min(image.width / overlay.width, image.height / overlay.height) * settings.size / 100;
+  const scale = Math.min(image.width / overlay.width, image.height / overlay.height) * /** @type {number} */ (settings.size) / 100;
   const width = Math.max(1, Math.round(overlay.width * scale));
   const height = Math.max(1, Math.round(overlay.height * scale));
   const spaceX = image.width - width;
   const spaceY = image.height - height;
-  const left = settings.position.endsWith('left') ? 0
-    : settings.position.endsWith('right') ? spaceX : Math.round(spaceX / 2);
-  const top = settings.position.startsWith('top') ? 0
-    : settings.position.startsWith('bottom') ? spaceY : Math.round(spaceY / 2);
+  const position = /** @type {string} */ (settings.position);
+  const left = position.endsWith('left') ? 0
+    : position.endsWith('right') ? spaceX : Math.round(spaceX / 2);
+  const top = position.startsWith('top') ? 0
+    : position.startsWith('bottom') ? spaceY : Math.round(spaceY / 2);
 
   const result = canvas(image.width, image.height);
   const drawing = context(result);
   drawing.drawImage(image, 0, 0);
-  drawing.globalAlpha = settings.opacity / 100;
+  drawing.globalAlpha = /** @type {number} */ (settings.opacity) / 100;
   drawing.drawImage(overlay, left, top, width, height);
   return result;
 }
 
+/**
+ * @param {RecipeStep[]} steps
+ * @param {string} extractionId
+ */
 export function extractionKey(steps, extractionId) {
   const upstream = steps.slice(0, steps.findIndex(step => step.id === extractionId));
   const framing = new Set(['trim', 'contour', 'rotate', 'flip', 'pad']);
   // Pixel-only edits matter when an ensuing trim can respond to their pixels.
   const lastTrim = upstream.findLastIndex(step => step.enabled && step.type === 'trim');
-  return JSON.stringify(upstream.flatMap(({ type, enabled, settings, watermark }, index) => {
+  return JSON.stringify(upstream.flatMap(/** @returns {unknown[][]} */ (
+    /** @type {RecipeStep} */ { type, enabled, settings, watermark },
+    index,
+  ) => {
     if (!enabled) return [];
     if (type === 'resize') {
       const { mode, units, limitOutputSize, percentage, heightPercentage, width, height, pixelArt } = settings;
@@ -451,6 +571,11 @@ export function extractionKey(steps, extractionId) {
   }));
 }
 
+/**
+ * @param {Selection | undefined} selection
+ * @param {RecipeStep[]} steps
+ * @param {string} extractionId
+ */
 export function selectionStatus(selection, steps, extractionId) {
   if (selection?.skipped) return 'Skipped';
   if (!selection?.shapes.length) return 'Needs selections';
@@ -459,34 +584,73 @@ export function selectionStatus(selection, steps, extractionId) {
 
 export const yieldToBrowser = () => new Promise(resolve => setTimeout(resolve, 0));
 
-export async function runRecipe(image, steps, selections, { stopAt, signal } = {}) {
+/**
+ * @param {RecipeStep} step
+ * @param {Surface} image
+ * @param {(message: string) => void} reportIssue
+ */
+function runTransform(step, image, reportIssue) {
+  // The recipe field definitions supply the settings for the selected operation.
+  const type = /** @type {keyof typeof transforms} */ (step.type);
+  const transform = /** @type {(image: Surface, settings: RecipeStep['settings'], reportIssue: (message: string) => void) => Surface} */ (
+    /** @type {unknown} */ (transforms[type])
+  );
+  return transform(image, step.settings, reportIssue);
+}
+
+/**
+ * @param {Surface} image
+ * @param {RecipeStep[]} steps
+ * @param {Map<string, Selection>} selections
+ * @param {{ stopAt?: string, signal?: AbortSignal, previewPixelBudget?: number }} [options]
+ */
+export async function runRecipe(image, steps, selections, options = {}) {
+  const { stopAt, signal, previewPixelBudget = Infinity } = options;
+  /** @type {SurfacePart[]} */
   let outputs = [{ image, part: null }];
+  /** @type {ImageIssue[]} */
   const issues = [];
   for (const step of steps) {
     if (!step.enabled) continue;
     await yieldToBrowser();
     signal?.throwIfAborted();
+    /** @type {SurfacePart[]} */
     const nextOutputs = [];
+    let nextPixels = 0;
+    /**
+     * @param {{part: number | null}} item
+     * @param {(reportIssue: (message: string) => void) => Surface | null} makeImage
+     */
     const transform = (item, makeImage) => {
+      /** @param {string} message */
       const reportIssue = message => issues.push({ part: item.part, type: step.type, message });
       try {
         const result = makeImage(reportIssue);
-        if (result) nextOutputs.push({ ...item, image: result });
-        else reportIssue('No visible pixels remained.');
+        if (!result) {
+          reportIssue('No visible pixels remained.');
+          return;
+        }
+        const pixels = result.width * result.height;
+        if (nextPixels + pixels > previewPixelBudget) {
+          reportIssue(previewBudgetMessage);
+          return;
+        }
+        nextPixels += pixels;
+        nextOutputs.push({ ...item, image: result });
       } catch (error) {
-        reportIssue(error.message);
+        reportIssue(error instanceof Error ? error.message : String(error));
       }
     };
 
     if (step.type === 'extract' && outputs.length) {
       const selection = selections.get(step.id);
       const status = selectionStatus(selection, steps, step.id);
-      if (status) return { outputs: [], issues, status };
+      if (!selection || status) return { outputs: [], issues, status };
       const source = outputs[0].image;
       for (const [index, shape] of selection.shapes.entries()) {
         await yieldToBrowser();
         signal?.throwIfAborted();
-        transform({ part: index + 1 }, () => extract(source, shape));
+        transform({ part: index + 1 }, () => extract(source, shape, previewPixelBudget - nextPixels));
       }
     } else if (step.type !== 'extract') {
       for (const item of outputs) {
@@ -494,7 +658,7 @@ export async function runRecipe(image, steps, selections, { stopAt, signal } = {
         signal?.throwIfAborted();
         transform(item, reportIssue => step.type === 'watermark'
           ? applyWatermark(item.image, step)
-          : transforms[step.type](item.image, step.settings, reportIssue));
+          : runTransform(step, item.image, reportIssue));
       }
     }
     outputs = nextOutputs;
@@ -503,16 +667,25 @@ export async function runRecipe(image, steps, selections, { stopAt, signal } = {
   return { outputs, issues };
 }
 
+/**
+ * @param {import('./canvas.js').Surface} image
+ * @param {ExportSettings} settings
+ */
 export function exportSurface(image, settings) {
   if (settings.format === 'jpeg') return background(image, settings.background);
   if (settings.format === 'png' && settings.pngFlatten) return background(image, settings.pngBackground);
   return image;
 }
 
+/**
+ * @param {import('./canvas.js').Surface} image
+ * @param {ExportSettings} settings
+ */
 export async function encode(image, settings) {
   const mime = 'image/' + settings.format;
   const surface = exportSurface(image, settings);
-  const nativeEncode = quality => typeof surface.convertToBlob === 'function'
+  /** @param {number} quality @returns {Promise<Blob | null>} */
+  const nativeEncode = quality => 'convertToBlob' in surface
     ? surface.convertToBlob({ type: mime, quality: quality / 100 })
     : new Promise(resolve => surface.toBlob(resolve, mime, quality / 100));
   const advancedWebP = settings.format === 'webp' && settings.webpMode && settings.webpMode !== 'browser';
@@ -528,6 +701,10 @@ export async function encode(image, settings) {
   return blob;
 }
 
+/**
+ * @param {(quality: number) => Promise<Blob | null>} encodeQuality
+ * @param {number} targetKiB
+ */
 async function encodeJpegToSize(encodeQuality, targetKiB) {
   let lowestQuality = 1;
   let highestQuality = 99;
