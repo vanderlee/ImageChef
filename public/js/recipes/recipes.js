@@ -210,7 +210,7 @@ export const operations = {
     fields: {
       palette: choice('Palette', 'levels', ['levels', blackAndWhite, ...paletteNames]),
       levels: number('Levels per channel', 4, 2, 256),
-      dithering: choice('Dithering', 'none', ['none', 'ordered', 'floydSteinberg']),
+      dithering: choice('Dithering', 'none', ['none', 'ordered', 'floydSteinberg', 'stucki', 'atkinson', 'sierra']),
       ditheringAmount: { ...number('Dithering amount (%)', 100, 0, 100), optional: true },
     },
   },

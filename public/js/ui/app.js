@@ -547,7 +547,8 @@ function renderFields(definitions, values, onChange, visible = () => true) {
         const names = { png: 'PNG', webp: 'WebP', jpeg: 'JPEG', margins: 'Add margins', fixed: 'Fit to canvas',
           transparency: 'Transparency', color: 'Specific color', auto: 'Auto-detect',
           paper: 'White Paper', matte: 'Existing Alpha Matte',
-          levels: 'Per-channel levels', ordered: 'Ordered (Bayer 4×4)', floydSteinberg: 'Floyd–Steinberg' };
+          levels: 'Per-channel levels', ordered: 'Ordered (Bayer 4×4)', floydSteinberg: 'Floyd–Steinberg',
+          stucki: 'Stucki', atkinson: 'Atkinson', sierra: 'Sierra' };
         /** @type {Record<string, string>} */
         const exportNames = { browser: 'Browser default', nearLossless: 'Near-lossless', size: 'File size', psnr: 'PSNR' };
         const display = names[option] ?? exportNames[option] ?? (key === 'rotation' ? option + '°'

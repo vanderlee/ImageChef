@@ -526,6 +526,20 @@ test('Black & White uses brightness and dithers midtones while preserving alpha'
   assert.deepEqual(reduced.filter((_, index) => index % 4 === 0), [255, 0, 0, 0]);
   const reducedDiffusion = await posterize(row, 'floydSteinberg', 50);
   assert.deepEqual(reducedDiffusion.filter((_, index) => index % 4 === 0), [0, 0, 0, 255]);
+
+  const column = [120, 107, 125].map(tone => [[tone, tone, tone, 127]]);
+  for (const [dithering, expected] of [
+    ['stucki', [0, 255, 0]],
+    ['atkinson', [0, 0, 255]],
+    ['sierra', [0, 0, 255]],
+  ]) {
+    const recipe = makeRecipe();
+    recipe.steps = [makeStep('posterize', { dithering })];
+    assert.equal(parseRecipe(serializeRecipe(recipe)).steps[0].settings.dithering, dithering);
+    const pixels = await posterize(column, dithering);
+    assert.deepEqual(pixels, expected.flatMap(tone => [tone, tone, tone, 127]));
+    assert.deepEqual(await posterize(column, dithering, 0), await posterize(column, 'none'));
+  }
 });
 
 test('Posterize matches saturated green to a gray of similar perceived lightness', async () => {

@@ -7,6 +7,30 @@ const bayer = [
   [3, 11, 1, 9],
   [15, 7, 13, 5],
 ];
+
+// Each matrix starts two columns left of the current pixel.
+const diffusionKernels = new Map([
+  ['floydSteinberg', { divisor: 16, weights: [
+    [0, 0, 0, 7, 0],
+    [0, 3, 5, 1, 0],
+  ] }],
+  ['stucki', { divisor: 42, weights: [
+    [0, 0, 0, 8, 4],
+    [2, 4, 8, 4, 2],
+    [1, 2, 4, 2, 1],
+  ] }],
+  ['atkinson', { divisor: 8, weights: [
+    [0, 0, 0, 1, 1],
+    [0, 1, 1, 1, 0],
+    [0, 0, 1, 0, 0],
+  ] }],
+  ['sierra', { divisor: 32, weights: [
+    [0, 0, 0, 5, 3],
+    [2, 4, 5, 4, 2],
+    [0, 2, 3, 2, 0],
+  ] }],
+]);
+
 /** @param {number} value */
 const clampChannel = value => Math.min(255, Math.max(0, value));
 
@@ -22,27 +46,30 @@ export function posterize(image, { palette, levels, dithering, ditheringAmount =
   const nearest = grayscale || intervals ? null : nearestPaletteColor(palette);
   const strength = ditheringAmount / 100;
   const ordered = strength > 0 && dithering === 'ordered';
-  const diffusion = strength > 0 && dithering === 'floydSteinberg';
+  const diffusion = strength > 0 ? diffusionKernels.get(dithering) : undefined;
   /** @type {Map<number, number[]> | null} */
   const cache = nearest && !ordered && !diffusion ? new Map() : null;
   // Ordered dithering shifts values by up to half a quantization interval.
   // Named color palettes use a fixed interval because their spacing varies.
   const orderedInterval = (grayscale ? 255 : intervals ? 255 / intervals : 64) * strength;
   const { width, height } = image;
-  let errors = diffusion ? new Float32Array((width + 2) * 3) : null;
-  let nextErrors = errors ? new Float32Array(errors.length) : null;
+  const diffusionTaps = diffusion?.weights.flatMap((weights, rowOffset) =>
+    weights.flatMap((weight, column) => weight ? [{ rowOffset, offset: (column - 2) * 3, weight }] : [])) ?? [];
+  // Two padding pixels on each side absorb off-image error without wrapping.
+  const errorRows = diffusion?.weights.map(() => new Float32Array((width + 4) * 3)) ?? [];
   const input = [0, 0, 0];
   const quantized = [0, 0, 0];
 
   return editPixels(image, pixels => {
     for (let row = 0; row < height; row++) {
+      const errors = errorRows[0];
       for (let column = 0; column < width; column++) {
         const offset = (row * width + column) * 4;
         if (!pixels[offset + 3]) continue;
 
         const tone = grayscale ? brightness(pixels[offset], pixels[offset + 1], pixels[offset + 2]) : 0;
         const bias = ordered ? (0.5 - (bayer[row % 4][column % 4] + 0.5) / 16) * orderedInterval : 0;
-        const errorOffset = (column + 1) * 3;
+        const errorOffset = (column + 2) * 3;
         for (let channel = 0; channel < 3; channel++) {
           const value = grayscale ? tone : pixels[offset + channel];
           input[channel] = clampChannel(value + bias + (errors ? errors[errorOffset + channel] : 0));
@@ -68,20 +95,20 @@ export function posterize(image, { palette, levels, dithering, ditheringAmount =
 
         for (let channel = 0; channel < 3; channel++) {
           pixels[offset + channel] = match[channel];
-          if (errors && nextErrors) {
+          if (diffusion) {
             // Use the stored 8-bit color when propagating quantization error.
-            const error = (input[channel] - pixels[offset + channel]) * strength / 16;
+            const error = (input[channel] - pixels[offset + channel]) * strength / diffusion.divisor;
             const position = errorOffset + channel;
-            errors[position + 3] += error * 7;
-            nextErrors[position - 3] += error * 3;
-            nextErrors[position] += error * 5;
-            nextErrors[position + 3] += error;
+            for (const tap of diffusionTaps) {
+              errorRows[tap.rowOffset][position + tap.offset] += error * tap.weight;
+            }
           }
         }
       }
-      if (errors && nextErrors) {
-        [errors, nextErrors] = [nextErrors, errors];
-        nextErrors.fill(0);
+      if (errors) {
+        errorRows.shift();
+        errors.fill(0);
+        errorRows.push(errors);
       }
     }
   });
