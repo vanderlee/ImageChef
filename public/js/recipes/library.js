@@ -49,12 +49,14 @@ export function readSavedRecipes(database) {
 /**
  * @param {IDBDatabase} database
  * @param {Omit<SavedRecipe, 'id'>} entry
+ * @param {IDBValidKey} [existingId]
  * @returns {Promise<IDBValidKey>}
  */
-export function writeSavedRecipe(database, entry) {
+export function writeSavedRecipe(database, entry, existingId) {
   return new Promise((resolve, reject) => {
     const transaction = database.transaction(storeName, 'readwrite');
-    const request = transaction.objectStore(storeName).add(entry);
+    const store = transaction.objectStore(storeName);
+    const request = existingId === undefined ? store.add(entry) : store.put({ ...entry, id: existingId });
     transaction.oncomplete = () => resolve(request.result);
     transaction.onabort = () => reject(transaction.error);
   });

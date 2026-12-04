@@ -210,14 +210,24 @@ async function restoreSavedRecipes() {
   }
 }
 
-/** @param {Recipe} draft */
-async function rememberRecipe(draft) {
+/**
+ * @param {Recipe} draft
+ * @param {{ confirmOverwrite?: boolean }} [options]
+ */
+async function rememberRecipe(draft, { confirmOverwrite = false } = {}) {
   const name = draft.name.trim() || 'Untitled recipe';
   const entry = { name, source: serializeRecipe(draft), description: draft.description };
 
-  const id = await writeSavedRecipe(await recipeLibrary, entry);
+  const database = await recipeLibrary;
+  const existing = confirmOverwrite
+    ? (await readSavedRecipes(database)).findLast(saved => saved.name === name)
+    : undefined;
+  if (existing && !window.confirm(`Overwrite the most recently saved recipe named “${name}”?`)) return false;
+
+  const id = await writeSavedRecipe(database, entry, existing?.id);
   savedRecipes.set(id, entry);
   renderRecipeLibrary();
+  return true;
 }
 
 /** @param {Recipe} next */
@@ -1433,11 +1443,14 @@ byId('export-recipe').onclick = () => {
   download(json, filename);
 };
 byId('save-recipe').onclick = async () => {
+  const saveButton = /** @type {HTMLButtonElement} */ (byId('save-recipe'));
+  saveButton.disabled = true;
   try {
-    await rememberRecipe(recipe);
-    notify('Recipe saved.');
+    if (await rememberRecipe(recipe, { confirmOverwrite: true })) notify('Recipe saved.');
   } catch {
     notify('Could not save the recipe to browser storage.');
+  } finally {
+    saveButton.disabled = false;
   }
 };
 byId('open-images').onclick = () => byId('files').click();

@@ -216,28 +216,30 @@ test('step search, toggling, and removal update the saved draft and preview choi
   await expect(page.locator('#steps > li')).toHaveCount(0);
 });
 
-test('importing and saving recipes with a shared name preserves every saved version', async ({ page }) => {
+test('saving a custom recipe with a shared name asks before overwriting', async ({ page }) => {
   const recipe = makeRecipe();
   recipe.name = 'Shared name';
   recipe.description = 'Imported original';
   await importRecipe(page, recipe);
   await page.locator('#recipe-description').fill('Edited copy');
-  await page.locator('#save-recipe').click();
-  await expect(page.locator('#notice')).toHaveText('Recipe saved.');
-  recipe.description = 'Second import';
-  await importRecipe(page, recipe);
-  await page.reload();
 
   const saved = page.locator('#saved-recipes .saved-recipe');
-  await expect(saved).toHaveCount(3);
-  for (const description of ['Imported original', 'Edited copy', 'Second import']) {
-    await saved.and(page.locator('[title="' + description + '"]')).click();
-    await expect(page.locator('#recipe-description')).toHaveValue(description);
-  }
-  await saved.and(page.locator('[title="Edited copy"]')).locator('..').getByRole('button', { name: 'Delete Shared name' }).click();
-  await page.locator('#confirm-removal').click();
-  await expect(saved).toHaveCount(2);
-  await expect(saved.and(page.locator('[title="Imported original"]'))).toHaveCount(1);
+  const confirmation = page.waitForEvent('dialog').then(async dialog => {
+    await dialog.dismiss();
+    expect(dialog.message()).toContain('Shared name');
+  });
+  await Promise.all([confirmation, page.locator('#save-recipe').click()]);
+  await expect(saved).toHaveCount(1);
+  await expect(saved).toHaveAttribute('title', 'Imported original');
+  await expect(page.locator('#recipe-description')).toHaveValue('Edited copy');
+
+  const overwrite = page.waitForEvent('dialog').then(dialog => dialog.accept());
+  await Promise.all([overwrite, page.locator('#save-recipe').click()]);
+  await expect(page.locator('#notice')).toHaveText('Recipe saved.');
+  await page.reload();
+  await expect(saved).toHaveCount(1);
+  await saved.click();
+  await expect(page.locator('#recipe-description')).toHaveValue('Edited copy');
 });
 
 test('automatic extraction exports the upload settings and cancels incompatible pending jobs', async ({ page }) => {
@@ -289,8 +291,6 @@ test('the recipe library migrates entries from the name-keyed store', async ({ p
   await page.reload();
   await page.getByRole('button', { name: recipe.name, exact: true }).click();
   await expect(page.locator('#recipe-description')).toHaveValue(recipe.description);
-  await page.locator('#save-recipe').click();
-  await expect(page.getByRole('button', { name: recipe.name, exact: true })).toHaveCount(2);
 });
 
 test('automatic batches wait in order and preserve the settings captured when queued', async ({ page }) => {
