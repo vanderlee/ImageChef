@@ -78,6 +78,26 @@ test('rotate step preview matches the downloaded PNG and closing after output re
   await expect(page.locator('#export')).toBeDisabled();
 });
 
+test('Clip keeps independent side amounts and exports the step preview', async ({ page }) => {
+  const recipe = makeRecipe();
+  recipe.steps = [makeStep('clip', { top: 5, right: 25, bottom: 0, left: 10 })];
+  await importRecipe(page, recipe);
+  await page.getByRole('button', { name: 'Clip', exact: true }).click();
+  await page.getByLabel('Clip unit').selectOption('percentage');
+  await expect(page.getByLabel('Right', { exact: true })).toHaveValue('25');
+  const top = page.getByLabel('Top', { exact: true });
+  await top.fill('12.5');
+  await top.press('Tab');
+  await page.locator('#files').setInputFiles(await sampleImage(page));
+  await page.locator('#preview-view').selectOption({ index: 2 });
+  const preview = page.locator('#preview-stage .comparison-layer.after canvas');
+  await expect(preview).toHaveAttribute('width', '31');
+  await expect(preview).toHaveAttribute('height', '28');
+  const clipped = await canvasPixels(preview);
+  const [download] = await Promise.all([page.waitForEvent('download'), page.locator('#export').click()]);
+  expect(await downloadedPixels(page, download)).toEqual(clipped);
+});
+
 test('saved extraction can be reviewed after reframing and exported with a skipped file', async ({ page }) => {
   const recipe = makeRecipe();
   recipe.name = 'Selected pieces';

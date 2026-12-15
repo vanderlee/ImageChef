@@ -442,6 +442,23 @@ const transforms = {
     return result;
   },
   trim,
+  /**
+   * @param {Surface} image
+   * @param {{units: string, top: number, right: number, bottom: number, left: number}} settings
+   */
+  clip(image, settings) {
+    /** @param {number} amount @param {number} dimension */
+    const pixels = (amount, dimension) => Math.round(settings.units === 'percentage'
+      ? amount * dimension / 100
+      : amount);
+    const left = pixels(settings.left, image.width);
+    const top = pixels(settings.top, image.height);
+    const width = image.width - left - pixels(settings.right, image.width);
+    const height = image.height - top - pixels(settings.bottom, image.height);
+    if (width <= 0 || height <= 0) throw new Error('Clip must leave at least one pixel on each axis.');
+    if (width === image.width && height === image.height) return image;
+    return crop(image, left, top, width, height);
+  },
   contour,
   /**
    * @param {import('./canvas.js').Surface} image
@@ -537,7 +554,7 @@ function applyWatermark(image, { settings, watermark }) {
  */
 export function extractionKey(steps, extractionId) {
   const upstream = steps.slice(0, steps.findIndex(step => step.id === extractionId));
-  const framing = new Set(['trim', 'contour', 'rotate', 'flip', 'pad']);
+  const framing = new Set(['trim', 'clip', 'contour', 'rotate', 'flip', 'pad']);
   // Pixel-only edits matter when an ensuing trim can respond to their pixels.
   const lastTrim = upstream.findLastIndex(step => step.enabled && step.type === 'trim');
   return JSON.stringify(upstream.flatMap(/** @returns {unknown[][]} */ (

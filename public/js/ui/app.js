@@ -559,7 +559,7 @@ function renderFields(definitions, values, onChange, visible = () => true) {
       control.type = 'number';
       control.min = String(field.min);
       control.max = String(field.max);
-      control.step = '1';
+      control.step = field.decimal && values.units === 'percentage' ? 'any' : '1';
     } else {
       control.type = 'checkbox';
     }
@@ -595,7 +595,10 @@ function renderFields(definitions, values, onChange, visible = () => true) {
       let value = control.value;
       if (control instanceof HTMLInputElement && control.type === 'checkbox') value = control.checked;
       if (control instanceof HTMLInputElement && control.type === 'number' && min !== undefined && max !== undefined) {
-        const number = Number.isFinite(control.valueAsNumber) ? Math.round(control.valueAsNumber) : Number(values[key]);
+        let number = Number(values[key]);
+        if (Number.isFinite(control.valueAsNumber)) {
+          number = control.step === 'any' ? control.valueAsNumber : Math.round(control.valueAsNumber);
+        }
         value = Math.min(max, Math.max(min, number));
         control.value = String(value);
         if (slider) slider.value = String(value);

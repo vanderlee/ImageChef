@@ -3,7 +3,7 @@ import { blackAndWhite, paletteNames } from '../images/palettes.js';
 /**
  * @typedef {string | number | boolean} Setting
  * @typedef {Record<string, Setting>} Settings
- * @typedef {{label: string, value: Setting, options?: string[], min?: number, max?: number, sliderMax?: number, optional?: boolean}} Field
+ * @typedef {{label: string, value: Setting, options?: string[], min?: number, max?: number, sliderMax?: number, optional?: boolean, decimal?: boolean}} Field
  * @typedef {Record<string, Field>} Fields
  * @typedef {{name: string, description: string, icon: string, group?: string, fields: Fields}} OperationDefinition
  * @typedef {{file?: File, image?: import('../images/canvas.js').Surface, name: string, revision: string}} Watermark
@@ -97,6 +97,16 @@ export const operations = {
     fields: {
       mode: choice('Background', 'transparency', ['transparency', 'color', 'auto']),
       color: color('Color', '#ffffff'),
+    },
+  },
+  clip: {
+    name: 'Clip', icon: '⌑', description: 'Remove a set amount from each edge',
+    fields: {
+      units: choice('Clip unit', 'pixels', ['pixels', 'percentage']),
+      top: { ...number('Top', 0, 0, Number.MAX_SAFE_INTEGER), decimal: true },
+      right: { ...number('Right', 0, 0, Number.MAX_SAFE_INTEGER), decimal: true },
+      bottom: { ...number('Bottom', 0, 0, Number.MAX_SAFE_INTEGER), decimal: true },
+      left: { ...number('Left', 0, 0, Number.MAX_SAFE_INTEGER), decimal: true },
     },
   },
   contour: {
@@ -404,7 +414,9 @@ function validateFields(values, fields, label) {
   return Object.fromEntries(Object.entries(fields).map(([name, field]) => {
     const value = field.optional && !Object.hasOwn(input, name) ? field.value : input[name];
     const valid = field.options ? typeof value === 'string' && field.options.includes(value)
-      : typeof field.value === 'number' ? typeof value === 'number' && Number.isInteger(value) && value >= (field.min ?? -Infinity) && value <= (field.max ?? Infinity)
+      : typeof field.value === 'number' ? typeof value === 'number'
+        && (field.decimal ? Number.isFinite(value) : Number.isInteger(value))
+        && value >= (field.min ?? -Infinity) && value <= (field.max ?? Infinity)
       : typeof field.value === 'boolean' ? typeof value === 'boolean'
       : typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value);
     if (!valid) throw new Error(label + ' has an invalid setting: ' + field.label);
