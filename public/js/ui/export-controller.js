@@ -39,7 +39,7 @@ export function createExportController({
 
   /** @type {AbortController | null | undefined} */
   let exportController = null;
-  /** @type {{files: DownloadFile[], name: string, completed: ImageInput[]} | null | undefined} */
+  /** @type {{files: DownloadFile[], snapshot: Recipe, completed: ImageInput[]} | null | undefined} */
   let pendingExport = null;
   /** @type {{batch: BatchItem[], snapshot: Recipe}[]} */
   const autoExportQueue = [];
@@ -65,11 +65,11 @@ export function createExportController({
   });
   downloadReady.onclick = async () => {
     if (!pendingExport) return;
-    const { files, name, completed } = pendingExport;
+    const { files, snapshot, completed } = pendingExport;
     dialog.close();
     const controller = startExportProgress(1);
     try {
-      await deliver(files, name, controller.signal, completed);
+      await deliver(files, snapshot, controller.signal, completed);
     } catch (error) {
       setBatchFeedback(controller.signal.aborted ? 'Export cancelled.' : /** @type {Error} */ (error).message);
     } finally {
@@ -260,12 +260,12 @@ export function createExportController({
           details.hidden = false;
           details.open = true;
         }
-        if (ready.length) await deliver(ready, snapshot.name, signal, completed);
+        if (ready.length) await deliver(ready, snapshot, signal, completed);
         else setBatchFeedback('No images are ready to export.');
       } else if (issues.length) {
-        showExportSummary(ready, issues, snapshot.name, completed);
+        showExportSummary(ready, issues, snapshot, completed);
       } else {
-        await deliver(ready, snapshot.name, signal, completed);
+        await deliver(ready, snapshot, signal, completed);
       }
     } catch (error) {
       setBatchFeedback(signal.aborted ? 'Export cancelled.' : /** @type {Error} */ (error).message);
@@ -277,11 +277,11 @@ export function createExportController({
   /**
    * @param {DownloadFile[]} files
    * @param {string[]} issues
-   * @param {string} name
+   * @param {Recipe} snapshot
    * @param {ImageInput[]} completed
    */
-  function showExportSummary(files, issues, name, completed) {
-    pendingExport = { files, name, completed };
+  function showExportSummary(files, issues, snapshot, completed) {
+    pendingExport = { files, snapshot, completed };
     byId('export-summary').textContent = files.length
       ? files.length + ' ready · ' + issues.length + ' skipped or incomplete'
       : 'No images are ready to export.';
@@ -296,19 +296,19 @@ export function createExportController({
 
   /**
    * @param {DownloadFile[]} files
-   * @param {string} name
+   * @param {Recipe} snapshot
    * @param {AbortSignal} signal
    * @param {ImageInput[]} completed
    */
-  async function deliver(files, name, signal, completed) {
+  async function deliver(files, snapshot, signal, completed) {
     signal.throwIfAborted();
-    if (files.length === 1) {
-      download(files[0].blob, files[0].name);
+    if (snapshot.export.downloadMode === 'individual') {
+      for (const file of files) download(file.blob, file.name);
     } else {
       setBatchFeedback('Preparing ZIP…');
       const zip = await packageZip(files, signal);
       signal.throwIfAborted();
-      download(zip, safeName(name.trim() || 'ImageChef') + '.zip');
+      download(zip, safeName(snapshot.name.trim() || 'ImageChef') + '.zip');
     }
     closeInputs(completed);
     setBatchFeedback('Exported ' + files.length + (files.length === 1 ? ' image.' : ' images.'));

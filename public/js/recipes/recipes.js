@@ -263,6 +263,7 @@ export const exportFields = {
   pngFlatten: { ...flag('Fill PNG transparency'), optional: true },
   pngBackground: { ...color('PNG background', '#ffffff'), optional: true },
   background: color('JPEG background', '#ffffff'),
+  downloadMode: { ...choice('Download as', 'individual', ['individual', 'zip']), optional: true },
   closeAfterExport: { ...flag('Close image after output'), optional: true },
 };
 

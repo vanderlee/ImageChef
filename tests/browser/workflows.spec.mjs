@@ -78,6 +78,50 @@ test('rotate step preview matches the downloaded PNG and closing after output re
   await expect(page.locator('#export')).toBeDisabled();
 });
 
+test('Delete closes the focused image and moves focus to the remaining image or Open images', async ({ page }) => {
+  const first = await sampleImage(page, 'first.png');
+  await page.locator('#files').setInputFiles([first, { ...first, name: 'second.png' }]);
+  const firstTab = page.getByRole('button', { name: 'first.png', exact: true });
+  const secondTab = page.getByRole('button', { name: 'second.png', exact: true });
+
+  await firstTab.focus();
+  await page.keyboard.down('Delete');
+  await expect(firstTab).toHaveCount(0);
+  await expect(secondTab).toBeFocused();
+  await expect(secondTab).toHaveAttribute('aria-current', 'true');
+  await page.keyboard.down('Delete');
+  await expect(secondTab).toBeFocused();
+  await page.keyboard.up('Delete');
+
+  await secondTab.press('Delete');
+  await expect(secondTab).toHaveCount(0);
+  await expect(page.locator('#open-images')).toBeFocused();
+});
+
+test('Keep only the last uploaded image replaces open images and persists with the draft', async ({ page }) => {
+  const preference = page.getByLabel('Keep only the last uploaded image');
+  const picker = page.locator('#files');
+  const opened = page.locator('#input-list [data-action="choose"]');
+  const first = await sampleImage(page, 'first.png');
+  const second = { ...first, name: 'second.png' };
+  const last = { ...first, name: 'last.png' };
+
+  await expect(preference).not.toBeChecked();
+  await picker.setInputFiles([first, second]);
+  await expect(opened).toHaveText(['first.png', 'second.png']);
+  await preference.check();
+  await expect(opened).toHaveCount(2);
+  await picker.setInputFiles([first, last]);
+  await expect(opened).toHaveText(['last.png']);
+  await expect(opened).toHaveAttribute('aria-current', 'true');
+  await picker.setInputFiles(second);
+  await expect(opened).toHaveText(['second.png']);
+
+  await page.reload();
+  await expect(preference).toBeChecked();
+  await expect(opened).toHaveCount(0);
+});
+
 test('Clip keeps independent side amounts and exports the step preview', async ({ page }) => {
   const recipe = makeRecipe();
   recipe.steps = [makeStep('clip', { top: 5, right: 25, bottom: 0, left: 10 })];
@@ -188,9 +232,32 @@ test('invalid recipe import keeps the active draft', async ({ page }) => {
   await expect(page.locator('#recipe-name')).toHaveValue('Keep this draft');
 });
 
+test('batch export downloads individual files by default', async ({ page }) => {
+  await importRecipe(page, makeRecipe());
+  await expect(page.getByLabel('Download as')).toHaveValue('individual');
+  const source = await sampleImage(page);
+  await page.locator('#files').setInputFiles([source, { ...source, name: 'other.png' }]);
+  const downloads = [];
+  page.on('download', download => downloads.push(download.suggestedFilename()));
+  await page.locator('#export').click();
+  await expect.poll(() => downloads.sort()).toEqual(['other.png', 'sample.png']);
+});
+
+test('ZIP mode packages even a single image', async ({ page }) => {
+  const recipe = makeRecipe();
+  recipe.name = 'Single';
+  await importRecipe(page, recipe);
+  await page.getByLabel('Download as').selectOption('zip');
+  await page.locator('#files').setInputFiles(await sampleImage(page));
+  const download = page.waitForEvent('download');
+  await page.locator('#export').click();
+  expect((await download).suggestedFilename()).toBe('Single.zip');
+});
+
 test('automatic batch export downloads a ZIP with unique entries for duplicate input names', async ({ page }) => {
   const recipe = makeRecipe();
   recipe.name = 'Batch output';
+  recipe.export.downloadMode = 'zip';
   await importRecipe(page, recipe);
   await page.locator('#auto-download').check();
   const source = await sampleImage(page);
@@ -316,6 +383,7 @@ test('the recipe library migrates entries from the name-keyed store', async ({ p
 test('automatic batches wait in order and preserve the settings captured when queued', async ({ page }) => {
   const recipe = makeRecipe();
   recipe.name = 'Queued batches';
+  recipe.export.downloadMode = 'zip';
   await importRecipe(page, recipe);
   await page.locator('#auto-download').check();
   const first = await sampleImage(page, 'first.png');
@@ -332,7 +400,9 @@ test('automatic batches wait in order and preserve the settings captured when qu
   try {
     await page.locator('#files').setInputFiles([first, second]);
     await expect(page.locator('#batch-feedback')).toHaveText(/Preparing ZIP/);
+    await page.getByLabel('Download as').selectOption('individual');
     await page.locator('#files').setInputFiles(queued);
+    await page.getByLabel('Download as').selectOption('zip');
     await page.locator('#export-settings [data-setting="format"]').selectOption('jpeg');
     expect(downloads).toEqual([]);
   } finally {

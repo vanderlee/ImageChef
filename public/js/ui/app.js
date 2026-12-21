@@ -32,6 +32,7 @@ import { download, outputName, safeName } from '../export/downloads.js';
  * @property {HTMLSelectElement} preview-view
  * @property {HTMLDialogElement} add-step-dialog
  * @property {HTMLDialogElement} removal-dialog
+ * @property {HTMLInputElement} keep-last-upload
  */
 
 /**
@@ -96,7 +97,9 @@ function restoreRecipe() {
     const saved = localStorage.getItem(storageKey);
     if (!saved) return makeRecipe(defaultPreset);
     const restored = parseRecipe(saved);
-    batchExport.autoDownload = JSON.parse(saved).autoDownload !== false;
+    const preferences = JSON.parse(saved);
+    batchExport.autoDownload = preferences.autoDownload !== false;
+    byId('keep-last-upload').checked = preferences.keepLastUpload === true;
     persist(restored);
     return restored;
   } catch {
@@ -107,7 +110,11 @@ function restoreRecipe() {
 function persist(draft = recipe) {
   try {
     const saved = JSON.parse(serializeRecipe(draft));
-    localStorage.setItem(storageKey, JSON.stringify({ ...saved, autoDownload: batchExport.autoDownload }));
+    localStorage.setItem(storageKey, JSON.stringify({
+      ...saved,
+      autoDownload: batchExport.autoDownload,
+      keepLastUpload: byId('keep-last-upload').checked,
+    }));
   } catch {
     // The recipe remains usable when browser storage is blocked or full.
   }
@@ -550,7 +557,8 @@ function renderFields(definitions, values, onChange, visible = () => true) {
           levels: 'Per-channel levels', ordered: 'Ordered (Bayer 4×4)', floydSteinberg: 'Floyd–Steinberg',
           stucki: 'Stucki', atkinson: 'Atkinson', sierra: 'Sierra' };
         /** @type {Record<string, string>} */
-        const exportNames = { browser: 'Browser default', nearLossless: 'Near-lossless', size: 'File size', psnr: 'PSNR' };
+        const exportNames = { individual: 'Individual files', zip: 'ZIP file',
+          browser: 'Browser default', nearLossless: 'Near-lossless', size: 'File size', psnr: 'PSNR' };
         const display = names[option] ?? exportNames[option] ?? (key === 'rotation' ? option + '°'
           : option.charAt(0).toUpperCase() + option.slice(1));
         control.add(new Option(display, option));
@@ -990,14 +998,23 @@ function renderInputs() {
     if (input.animated) {
       row.append(element('span', 'input-status', 'Animated · still frame'));
     }
-    const remove = button('×', () => {
+    const close = () => {
       closeInputs([input]);
       const focusedTab = /** @type {HTMLButtonElement} */ (list.querySelector('[aria-current="true"]'));
       (focusedTab ?? byId('open-images')).focus();
-    });
+    };
+    const remove = button('×', close);
     remove.dataset.action = 'remove';
     remove.setAttribute('aria-label', 'Remove ' + input.file.name);
+    remove.setAttribute('aria-keyshortcuts', 'Delete');
+    remove.title = 'Close image (Delete when focused)';
     row.append(remove);
+    row.addEventListener('keydown', event => {
+      if (event.key !== 'Delete' || event.defaultPrevented || event.isComposing
+          || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+      event.preventDefault();
+      if (!event.repeat) close();
+    });
     list.append(row);
     if (focused?.id === input.id) {
       const target = /** @type {HTMLButtonElement | null} */ (row.querySelector('[data-action="' + focused.action + '"]'));
@@ -1033,10 +1050,14 @@ function chooseInput(input) {
 /** @param {File[]} files */
 async function addFiles(files) {
   if (!files.length) return;
+  const keepLastUpload = byId('keep-last-upload').checked;
+  const previouslyOpened = keepLastUpload ? [...inputs] : [];
   /** @type {ImageInput[]} */
-  const added = files.map(file => ({ id: nextId(), file, selections: new Map() }));
+  const added = (keepLastUpload ? files.slice(-1) : files)
+    .map(file => ({ id: nextId(), file, selections: new Map() }));
   inputs.push(...added);
   if (!selectedInput) chooseInput(added[0]);
+  else if (keepLastUpload) closeInputs(previouslyOpened);
   else renderInputs();
   batchExport.imagesAdded(added);
   for (const input of added) {
@@ -1458,6 +1479,7 @@ byId('save-recipe').onclick = async () => {
   }
 };
 byId('open-images').onclick = () => byId('files').click();
+byId('keep-last-upload').onchange = () => persist();
 byId('files').onchange = () => {
   const input = byId('files');
   void addFiles([...(input.files ?? [])]);

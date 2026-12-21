@@ -12,7 +12,7 @@ Export recipe downloads version 2 JSON with the step order, settings, and export
 
 Saved and imported recipes stay in the recipe list across refreshes in the same browser profile and site. To move a recipe to another device, import its downloaded JSON there.
 
-The app limits working canvases to 16,384 pixels per side and 16,777,216 pixels total. A file or part that exceeds those limits is reported individually. Multipart previews retain up to 33,554,432 output pixels per step and report parts omitted from the preview. The preview budget applies only to previews. Batch export accepts up to 512 MiB of encoded image data per download. ZIP packaging runs in a worker and uses stored entries because JPEG, PNG, and WebP are already compressed.
+The app limits working canvases to 16,384 pixels per side and 16,777,216 pixels total. A file or part that exceeds those limits is reported individually. Multipart previews retain up to 33,554,432 output pixels per step and report parts omitted from the preview. The preview budget applies only to previews. Batch export accepts up to 512 MiB of encoded image data per batch. Under **Output**, **Download as** defaults to **Individual files**. If your browser blocks multiple downloads, allow them for ImageChef or choose **ZIP file** to download one archive. ZIP packaging runs in a worker and uses stored entries because JPEG, PNG, and WebP are already compressed.
 
 Automatic exports use the recipe settings captured when the images were opened. For Extract Parts, the app waits for selections and cancels pending automatic exports if the extraction step or its framing changes. You can then export manually.
 
