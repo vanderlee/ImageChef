@@ -13,6 +13,18 @@
     <button id="open-images" type="button">Open images</button>
     <h1 class="wordmark"><img src="./assets/imagechef.svg" width="16" height="16" alt="">ImageChef</h1>
     <div class="document-actions">
+      <button id="download-mode" type="button" role="switch" aria-checked="false" aria-label="Download as ZIP" title="Download as individual files. Switch to ZIP file.">
+        <span class="toggle-track" aria-hidden="true"></span>
+        <span>ZIP</span>
+      </button>
+      <button id="auto-download" type="button" role="switch" aria-checked="true" aria-label="Auto download" title="Automatically download after upload. Switch to manual export.">
+        <span class="toggle-track" aria-hidden="true"></span>
+        <span>Auto download</span>
+      </button>
+      <button id="auto-close" type="button" role="switch" aria-checked="false" aria-label="Auto-close images" title="Keep images open and show image tabs. Switch to auto-close.">
+        <span class="toggle-track" aria-hidden="true"></span>
+        <span>auto-close</span>
+      </button>
       <button type="button" id="import-recipe">Import recipe</button>
       <button id="export-recipe" type="button">Export recipe</button>
       <button id="theme-mode" type="button" aria-label="Theme: Automatic. Switch to Dark." title="Theme: Automatic. Switch to Dark.">&#9680;</button>
@@ -83,8 +95,6 @@
           <div class="export-fields">
             <h3>Output</h3>
             <div id="export-settings" class="fields"></div>
-            <label class="field"><input id="auto-download" type="checkbox" checked> Automatically download after upload</label>
-            <label class="field"><input id="keep-last-upload" type="checkbox"> Keep only the last uploaded image</label>
           </div>
         </div>
       </section>

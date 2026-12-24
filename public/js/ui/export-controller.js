@@ -12,6 +12,7 @@ import { download, outputName, packageZip, safeName } from '../export/downloads.
  * @property {(input: ImageInput, job: import('../images/pipeline.js').ExportJob, signal: AbortSignal) => Promise<import('../images/pipeline.js').ExportResult>} processInput
  * @property {(issue: import('../images/images.js').ImageIssue) => string} issueText
  * @property {(completed: ImageInput[]) => void} closeInputs
+ * @property {() => boolean} isAutoClose
  * @property {() => void} onBatchFinished
  * @property {() => void} onPreferenceChanged
  */
@@ -27,11 +28,19 @@ function listItem(text) {
 
 /** @param {ExportControllerOptions} options */
 export function createExportController({
-  inputs, snapshotRecipe, processInput, issueText, closeInputs, onBatchFinished, onPreferenceChanged,
+  inputs, snapshotRecipe, processInput, issueText, closeInputs, isAutoClose, onBatchFinished, onPreferenceChanged,
 }) {
   /** @param {string} id */
   const byId = id => /** @type {HTMLElement} */ (document.getElementById(id));
-  const autoDownload = /** @type {HTMLInputElement} */ (byId('auto-download'));
+  const autoDownload = /** @type {HTMLButtonElement} */ (byId('auto-download'));
+  const isAutoDownload = () => autoDownload.getAttribute('aria-checked') === 'true';
+  /** @param {boolean} enabled */
+  const setAutoDownload = (enabled) => {
+    autoDownload.setAttribute('aria-checked', String(enabled));
+    autoDownload.title = enabled
+      ? 'Automatically download after upload. Switch to manual export.'
+      : 'Manual export. Switch to automatically download after upload.';
+  };
   const exportButton = /** @type {HTMLButtonElement} */ (byId('export'));
   const progress = /** @type {HTMLProgressElement} */ (byId('export-progress'));
   const dialog = /** @type {HTMLDialogElement} */ (byId('export-dialog'));
@@ -39,15 +48,17 @@ export function createExportController({
 
   /** @type {AbortController | null | undefined} */
   let exportController = null;
-  /** @type {{files: DownloadFile[], snapshot: Recipe, completed: ImageInput[]} | null | undefined} */
+  /** @type {{files: DownloadFile[], snapshot: Recipe} | null | undefined} */
   let pendingExport = null;
   /** @type {{batch: BatchItem[], snapshot: Recipe}[]} */
   const autoExportQueue = [];
   /** @type {WeakMap<ImageInput, {snapshot: Recipe, stepId: string, key: string}>} */
   let pendingSelections = new WeakMap();
 
-  autoDownload.onchange = () => {
-    if (!autoDownload.checked) {
+  autoDownload.onclick = () => {
+    const enabled = !isAutoDownload();
+    setAutoDownload(enabled);
+    if (!enabled) {
       autoExportQueue.length = 0;
       pendingSelections = new WeakMap();
     }
@@ -65,11 +76,11 @@ export function createExportController({
   });
   downloadReady.onclick = async () => {
     if (!pendingExport) return;
-    const { files, snapshot, completed } = pendingExport;
+    const { files, snapshot } = pendingExport;
     dialog.close();
     const controller = startExportProgress(1);
     try {
-      await deliver(files, snapshot, controller.signal, completed);
+      await deliver(files, snapshot, controller.signal);
     } catch (error) {
       setBatchFeedback(controller.signal.aborted ? 'Export cancelled.' : /** @type {Error} */ (error).message);
     } finally {
@@ -78,8 +89,8 @@ export function createExportController({
   };
 
   return {
-    get autoDownload() { return autoDownload.checked; },
-    set autoDownload(enabled) { autoDownload.checked = enabled; },
+    get autoDownload() { return isAutoDownload(); },
+    set autoDownload(enabled) { setAutoDownload(enabled); },
     imagesAdded,
     recipeChanged,
     selectionExportLabel,
@@ -89,7 +100,7 @@ export function createExportController({
 
   /** @param {ImageInput[]} added */
   function imagesAdded(added) {
-    if (!autoDownload.checked) return;
+    if (!isAutoDownload()) return;
     const snapshot = snapshotRecipe();
     const extraction = snapshot.steps.find(step => step.enabled && step.type === 'extract');
     if (extraction) {
@@ -208,13 +219,10 @@ export function createExportController({
     let remainingBytes = batchByteLimit;
     const issues = [];
     const reserved = new Set();
-    const completed = [];
     try {
       for (const [index, { input, selections }] of batch.entries()) {
         signal.throwIfAborted();
         setBatchFeedback('Processing ' + (index + 1) + ' of ' + batch.length + ' · ' + input.file.name);
-        const issueCount = issues.length;
-        const outputCount = ready.length;
         const prefix = input.file.name + ' — ';
         try {
           const extraction = snapshot.steps.find(step => step.enabled && step.type === 'extract');
@@ -241,9 +249,6 @@ export function createExportController({
               ready.push({ blob: output.blob, name: outputName(input.file.name, part, snapshot.export.format, reserved) });
             }
           }
-          if (snapshot.export.closeAfterExport && ready.length > outputCount && issues.length === issueCount) {
-            completed.push(input);
-          }
         } catch (error) {
           signal.throwIfAborted();
           issues.push(prefix + /** @type {Error} */ (error).message);
@@ -260,12 +265,12 @@ export function createExportController({
           details.hidden = false;
           details.open = true;
         }
-        if (ready.length) await deliver(ready, snapshot, signal, completed);
+        if (ready.length) await deliver(ready, snapshot, signal);
         else setBatchFeedback('No images are ready to export.');
       } else if (issues.length) {
-        showExportSummary(ready, issues, snapshot, completed);
+        showExportSummary(ready, issues, snapshot);
       } else {
-        await deliver(ready, snapshot, signal, completed);
+        await deliver(ready, snapshot, signal);
       }
     } catch (error) {
       setBatchFeedback(signal.aborted ? 'Export cancelled.' : /** @type {Error} */ (error).message);
@@ -278,10 +283,9 @@ export function createExportController({
    * @param {DownloadFile[]} files
    * @param {string[]} issues
    * @param {Recipe} snapshot
-   * @param {ImageInput[]} completed
    */
-  function showExportSummary(files, issues, snapshot, completed) {
-    pendingExport = { files, snapshot, completed };
+  function showExportSummary(files, issues, snapshot) {
+    pendingExport = { files, snapshot };
     byId('export-summary').textContent = files.length
       ? files.length + ' ready · ' + issues.length + ' skipped or incomplete'
       : 'No images are ready to export.';
@@ -298,9 +302,8 @@ export function createExportController({
    * @param {DownloadFile[]} files
    * @param {Recipe} snapshot
    * @param {AbortSignal} signal
-   * @param {ImageInput[]} completed
    */
-  async function deliver(files, snapshot, signal, completed) {
+  async function deliver(files, snapshot, signal) {
     signal.throwIfAborted();
     if (snapshot.export.downloadMode === 'individual') {
       for (const file of files) download(file.blob, file.name);
@@ -310,7 +313,7 @@ export function createExportController({
       signal.throwIfAborted();
       download(zip, safeName(snapshot.name.trim() || 'ImageChef') + '.zip');
     }
-    closeInputs(completed);
+    if (isAutoClose()) closeInputs(inputs.slice(0, -1));
     setBatchFeedback('Exported ' + files.length + (files.length === 1 ? ' image.' : ' images.'));
   }
 }

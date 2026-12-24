@@ -580,15 +580,15 @@ test('Posterize saves and applies all six four-color CGA palettes', async () => 
   }
 });
 
-test('Close after output round-trips and defaults off for older recipes', () => {
+test('Old closeAfterExport recipes load without retaining the retired option', () => {
   const recipe = makeRecipe();
-  recipe.export.closeAfterExport = true;
-  const saved = JSON.parse(serializeRecipe(recipe));
-  assert.equal(parseRecipe(JSON.stringify(saved)).export.closeAfterExport, true);
-
-  delete saved.export.closeAfterExport;
+  assert.equal(Object.hasOwn(recipe.export, 'closeAfterExport'), false);
   for (const version of [1, 2]) {
-    const restored = parseRecipe(JSON.stringify({ ...saved, version }));
-    assert.equal(restored.export.closeAfterExport, false);
+    const source = JSON.parse(serializeRecipe(recipe));
+    source.version = version;
+    source.export.closeAfterExport = true;
+    const restored = parseRecipe(JSON.stringify(source));
+    assert.equal(Object.hasOwn(restored.export, 'closeAfterExport'), false);
+    assert.equal(Object.hasOwn(JSON.parse(serializeRecipe(restored)).export, 'closeAfterExport'), false);
   }
 });

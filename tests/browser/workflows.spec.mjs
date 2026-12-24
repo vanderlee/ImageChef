@@ -52,15 +52,19 @@ async function downloadedPixels(page, download) {
 test.beforeEach(async ({ page }) => {
   await page.goto('./');
   await expect(page.locator('#preview-view option').first()).toHaveText('Final result');
-  await page.locator('#auto-download').uncheck();
+  await page.locator('#auto-download').click();
+  await expect(page.locator('#auto-download')).toHaveAttribute('aria-checked', 'false');
 });
 
-test('rotate step preview matches the downloaded PNG and closing after output removes the input', async ({ page }) => {
+test('rotate step preview matches the downloaded PNG and auto-close keeps only the last image open', async ({ page }) => {
   const recipe = makeRecipe();
   recipe.name = 'Quarter turn';
   recipe.steps = [makeStep('rotate', { rotation: '90' }), makeStep('flip', { horizontal: true }, false)];
-  recipe.export.closeAfterExport = true;
   await importRecipe(page, recipe);
+  const autoClose = page.getByRole('switch', { name: 'Auto-close images' });
+  await autoClose.click();
+  await expect(autoClose).toHaveAttribute('aria-checked', 'true');
+  await expect(page.locator('#input-list')).toBeHidden();
   await page.locator('#files').setInputFiles(await sampleImage(page));
   const stageSelector = page.locator('#preview-view');
   await expect(stageSelector.locator('option')).toHaveText(['Final result', 'Original input', '1 · Rotate']);
@@ -75,7 +79,7 @@ test('rotate step preview matches the downloaded PNG and closing after output re
   const [download] = await Promise.all([page.waitForEvent('download'), page.locator('#export').click()]);
   expect(download.suggestedFilename()).toBe('sample.png');
   expect(await downloadedPixels(page, download)).toEqual(rotated);
-  await expect(page.locator('#export')).toBeDisabled();
+  await expect(page.locator('#export')).toBeEnabled();
 });
 
 test('Delete closes the focused image and moves focus to the remaining image or Open images', async ({ page }) => {
@@ -98,27 +102,31 @@ test('Delete closes the focused image and moves focus to the remaining image or 
   await expect(page.locator('#open-images')).toBeFocused();
 });
 
-test('Keep only the last uploaded image replaces open images and persists with the draft', async ({ page }) => {
-  const preference = page.getByLabel('Keep only the last uploaded image');
+test('auto-close hides image tabs, keeps only the last image open, and persists with the draft', async ({ page }) => {
+  const autoClose = page.getByRole('switch', { name: 'Auto-close images' });
   const picker = page.locator('#files');
+  const inputList = page.locator('#input-list');
   const opened = page.locator('#input-list [data-action="choose"]');
   const first = await sampleImage(page, 'first.png');
   const second = { ...first, name: 'second.png' };
   const last = { ...first, name: 'last.png' };
 
-  await expect(preference).not.toBeChecked();
+  await expect(autoClose).toHaveAttribute('aria-checked', 'false');
+  await expect(inputList).toBeVisible();
   await picker.setInputFiles([first, second]);
   await expect(opened).toHaveText(['first.png', 'second.png']);
-  await preference.check();
-  await expect(opened).toHaveCount(2);
+  await autoClose.click();
+  await expect(autoClose).toHaveAttribute('aria-checked', 'true');
+  await expect(inputList).toBeHidden();
+  await expect(opened).toHaveCount(0);
   await picker.setInputFiles([first, last]);
-  await expect(opened).toHaveText(['last.png']);
-  await expect(opened).toHaveAttribute('aria-current', 'true');
   await picker.setInputFiles(second);
-  await expect(opened).toHaveText(['second.png']);
 
   await page.reload();
-  await expect(preference).toBeChecked();
+  await expect(autoClose).toHaveAttribute('aria-checked', 'true');
+  await expect(inputList).toBeHidden();
+  await autoClose.click();
+  await expect(inputList).toBeVisible();
   await expect(opened).toHaveCount(0);
 });
 
@@ -259,7 +267,8 @@ test('automatic batch export downloads a ZIP with unique entries for duplicate i
   recipe.name = 'Batch output';
   recipe.export.downloadMode = 'zip';
   await importRecipe(page, recipe);
-  await page.locator('#auto-download').check();
+  await page.locator('#auto-download').click();
+  await expect(page.locator('#auto-download')).toHaveAttribute('aria-checked', 'true');
   const source = await sampleImage(page);
   const [download] = await Promise.all([
     page.waitForEvent('download'),
@@ -334,7 +343,8 @@ test('automatic extraction exports the upload settings and cancels incompatible 
   recipe.name = 'Upload settings';
   recipe.steps = [makeStep('extract')];
   await importRecipe(page, recipe);
-  await page.locator('#auto-download').check();
+  await page.locator('#auto-download').click();
+  await expect(page.locator('#auto-download')).toHaveAttribute('aria-checked', 'true');
   await page.locator('#files').setInputFiles(await sampleImage(page));
   await expect(page.locator('#batch-feedback')).toContainText('Upload settings (PNG)');
   await page.locator('#export-settings [data-setting="format"]').selectOption('jpeg');
@@ -385,7 +395,8 @@ test('automatic batches wait in order and preserve the settings captured when qu
   recipe.name = 'Queued batches';
   recipe.export.downloadMode = 'zip';
   await importRecipe(page, recipe);
-  await page.locator('#auto-download').check();
+  await page.locator('#auto-download').click();
+  await expect(page.locator('#auto-download')).toHaveAttribute('aria-checked', 'true');
   const first = await sampleImage(page, 'first.png');
   const second = await sampleImage(page, 'second.png');
   const queued = await sampleImage(page, 'queued.png');

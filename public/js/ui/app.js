@@ -32,7 +32,6 @@ import { download, outputName, safeName } from '../export/downloads.js';
  * @property {HTMLSelectElement} preview-view
  * @property {HTMLDialogElement} add-step-dialog
  * @property {HTMLDialogElement} removal-dialog
- * @property {HTMLInputElement} keep-last-upload
  */
 
 /**
@@ -47,6 +46,7 @@ const storageKey = 'imagechef.recipe.v1';
 const inputs = [];
 const batchExport = createExportController({
   inputs, snapshotRecipe, processInput, issueText, closeInputs,
+  isAutoClose,
   onBatchFinished: renderInputs,
   onPreferenceChanged: persist,
 });
@@ -92,6 +92,19 @@ let expandedSteps = new WeakSet();
 let noticeTimer;
 let openingEditor = false;
 
+function isAutoClose() {
+  return byId('auto-close').getAttribute('aria-checked') === 'true';
+}
+
+/** @param {boolean} enabled */
+function setAutoClose(enabled) {
+  const toggle = byId('auto-close');
+  toggle.setAttribute('aria-checked', String(enabled));
+  toggle.title = enabled
+    ? 'Auto-close enabled. Only the last image remains open and tabs are hidden.'
+    : 'Keep images open and show image tabs. Switch to auto-close.';
+}
+
 function restoreRecipe() {
   try {
     const saved = localStorage.getItem(storageKey);
@@ -99,7 +112,10 @@ function restoreRecipe() {
     const restored = parseRecipe(saved);
     const preferences = JSON.parse(saved);
     batchExport.autoDownload = preferences.autoDownload !== false;
-    byId('keep-last-upload').checked = preferences.keepLastUpload === true;
+    const autoClose = typeof preferences.autoClose === 'boolean'
+      ? preferences.autoClose
+      : preferences.keepLastUpload === true || preferences.export?.closeAfterExport === true;
+    setAutoClose(autoClose);
     persist(restored);
     return restored;
   } catch {
@@ -113,7 +129,7 @@ function persist(draft = recipe) {
     localStorage.setItem(storageKey, JSON.stringify({
       ...saved,
       autoDownload: batchExport.autoDownload,
-      keepLastUpload: byId('keep-last-upload').checked,
+      autoClose: isAutoClose(),
     }));
   } catch {
     // The recipe remains usable when browser storage is blocked or full.
@@ -908,7 +924,17 @@ function confirmStepRemoval(step) {
   });
 }
 
+function updateDownloadMode() {
+  const toggle = byId('download-mode');
+  const zip = recipe.export.downloadMode === 'zip';
+  toggle.setAttribute('aria-checked', String(zip));
+  toggle.title = zip
+    ? 'Download as ZIP file. Switch to individual files.'
+    : 'Download as individual files. Switch to ZIP file.';
+}
+
 function renderExportSettings() {
+  updateDownloadMode();
   const settings = byId('export-settings');
   settings.replaceChildren(renderFields(exportFields, recipe.export, (key) => {
     if (['format', 'webpMode', 'webpGoal', 'jpegGoal', 'pngFlatten', 'webpAutoFilter', 'webpAlphaCompression'].includes(key)) {
@@ -972,6 +998,12 @@ function renderInputs() {
   const draw = /** @type {HTMLButtonElement} */ (byId('steps').querySelector('.draw-selections'));
   if (draw) draw.disabled = !selectedInput || Boolean(selectedInput.error);
   const list = byId('input-list');
+  if (isAutoClose()) {
+    list.hidden = true;
+    list.replaceChildren();
+    return;
+  }
+  list.hidden = false;
   const active = /** @type {HTMLElement} */ (document.activeElement);
   const focused = list.contains(active)
     ? { id: /** @type {HTMLElement} */ (active.closest('.input-row'))?.dataset.id, action: active.dataset.action }
@@ -1050,14 +1082,16 @@ function chooseInput(input) {
 /** @param {File[]} files */
 async function addFiles(files) {
   if (!files.length) return;
-  const keepLastUpload = byId('keep-last-upload').checked;
-  const previouslyOpened = keepLastUpload ? [...inputs] : [];
+  const autoClose = isAutoClose();
+  const keepLastOnly = autoClose && !batchExport.autoDownload;
+  const previouslyOpened = keepLastOnly ? [...inputs] : [];
   /** @type {ImageInput[]} */
-  const added = (keepLastUpload ? files.slice(-1) : files)
+  const added = (keepLastOnly ? files.slice(-1) : files)
     .map(file => ({ id: nextId(), file, selections: new Map() }));
   inputs.push(...added);
-  if (!selectedInput) chooseInput(added[0]);
-  else if (keepLastUpload) closeInputs(previouslyOpened);
+  if (keepLastOnly) closeInputs(previouslyOpened);
+  if (autoClose) chooseInput(added[added.length - 1]);
+  else if (!selectedInput) chooseInput(added[0]);
   else renderInputs();
   batchExport.imagesAdded(added);
   for (const input of added) {
@@ -1289,9 +1323,7 @@ function renderPreview(result, input, view, exportSettings) {
         try {
           const blob = await processImage({ kind: 'encode', image: item.image, exportSettings });
           download(blob, outputName(input.file.name, item.part, exportSettings.format));
-          if (exportSettings.closeAfterExport && outputs.length === 1 && !result.issues.length && !result.status) {
-            closeInputs([input]);
-          }
+          if (isAutoClose()) closeInputs(inputs.slice(0, -1));
         } catch (error) {
           notify((error instanceof Error ? error.message : String(error)));
         }
@@ -1442,6 +1474,18 @@ byId('recipe-description').oninput = () => {
   recipe.description = byId('recipe-description').value;
   persist();
 };
+byId('download-mode').onclick = () => {
+  recipe.export.downloadMode = recipe.export.downloadMode === 'zip' ? 'individual' : 'zip';
+  updateDownloadMode();
+  persist();
+};
+byId('auto-close').onclick = () => {
+  const enabled = !isAutoClose();
+  setAutoClose(enabled);
+  if (enabled && inputs.length > 1) closeInputs(inputs.slice(0, -1));
+  else renderInputs();
+  persist();
+};
 byId('import-recipe').onclick = () => byId('recipe-file').click();
 byId('recipe-file').onchange = async () => {
   const input = byId('recipe-file');
@@ -1479,7 +1523,6 @@ byId('save-recipe').onclick = async () => {
   }
 };
 byId('open-images').onclick = () => byId('files').click();
-byId('keep-last-upload').onchange = () => persist();
 byId('files').onchange = () => {
   const input = byId('files');
   void addFiles([...(input.files ?? [])]);

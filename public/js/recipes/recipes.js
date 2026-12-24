@@ -264,7 +264,6 @@ export const exportFields = {
   pngBackground: { ...color('PNG background', '#ffffff'), optional: true },
   background: color('JPEG background', '#ffffff'),
   downloadMode: { ...choice('Download as', 'individual', ['individual', 'zip']), optional: true },
-  closeAfterExport: { ...flag('Close image after output'), optional: true },
 };
 
 /**
@@ -295,6 +294,7 @@ export function exportFieldVisible(key, settings) {
     case 'background': return format === 'jpeg';
     case 'pngFlatten': return format === 'png';
     case 'pngBackground': return format === 'png' && settings.pngFlatten;
+    case 'downloadMode': return false;
     default: return true;
   }
 }
@@ -462,10 +462,11 @@ export function parseRecipe(source) {
       ? migrateStep(step.type, settings, step.enabled)
       : [makeStep(step.type, settings, step.enabled)];
   });
-  // Accept the retired Canvas-incompatible option in recipes and browser drafts.
-  const { webpExact, ...settings } = validateFields(data.export, {
+  // Accept retired options in recipes and browser drafts.
+  const { webpExact, closeAfterExport, ...settings } = validateFields(data.export, {
     ...exportFields,
     webpExact: { ...flag('Preserve RGB under transparent pixels'), optional: true },
+    closeAfterExport: { ...flag('Close image after output'), optional: true },
   }, 'Export');
   return { name: data.name, description, steps, export: /** @type {ExportSettings} */ (settings) };
 }

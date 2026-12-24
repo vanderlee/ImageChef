@@ -77,6 +77,40 @@
   #open-images { justify-self: start; white-space: nowrap; }
   .document-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 5px; }
   .topbar button, .panel-heading button, .panel-heading select { min-height: 30px; padding: 3px 8px; }
+  #download-mode, #auto-download, #auto-close { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+  #download-mode[aria-checked="true"], #auto-download[aria-checked="true"], #auto-close[aria-checked="true"] { border-color: var(--mint); }
+  .toggle-track {
+    position: relative;
+    width: 26px;
+    height: 14px;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background: var(--panel);
+    transition: background-color 120ms, border-color 120ms;
+  }
+  .toggle-track::after {
+    content: "";
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--muted);
+    transition: transform 120ms, background-color 120ms;
+  }
+  #download-mode[aria-checked="true"] .toggle-track,
+  #auto-download[aria-checked="true"] .toggle-track,
+  #auto-close[aria-checked="true"] .toggle-track {
+    background: var(--mint);
+    border-color: var(--mint);
+  }
+  #download-mode[aria-checked="true"] .toggle-track::after,
+  #auto-download[aria-checked="true"] .toggle-track::after,
+  #auto-close[aria-checked="true"] .toggle-track::after {
+    transform: translateX(12px);
+    background: light-dark(#ffffff, #1d2823);
+  }
   #theme-mode { width: 32px; padding-inline: 0; font-size: 1rem; }
   main { min-height: 0; }
   .workspace {

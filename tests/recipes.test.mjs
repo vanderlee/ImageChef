@@ -102,6 +102,6 @@ for (const [label, overrides, visibleFields] of visibilityCases) {
   test(label + ' exposes only applicable export controls', () => {
     const settings = { ...makeRecipe().export, ...overrides };
     const visible = Object.keys(exportFields).filter(key => exportFieldVisible(key, settings));
-    assert.deepEqual(visible.sort(), [...visibleFields, 'format', 'downloadMode', 'closeAfterExport'].sort());
+    assert.deepEqual(visible.sort(), [...visibleFields, 'format'].sort());
   });
 }
